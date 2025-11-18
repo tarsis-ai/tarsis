@@ -24,6 +24,9 @@ from .file_tools import (
     SearchFilesHandler,
     GetRepositoryOverviewHandler
 )
+from .edit_tools import (
+    EditFileHandler
+)
 from .search_tools import (
     SearchCodeHandler,
     FindSymbolHandler,
@@ -43,7 +46,10 @@ from .validation_tools import (
 from .git_local_tools import (
     RenameFileHandler,
     CreateSymlinkHandler,
-    ModifyFilesLocalHandler
+    ModifyFilesLocalHandler,
+    CreateBranchLocalHandler,
+    GetBranchesLocalHandler,
+    GetDiffLocalHandler
 )
 
 
@@ -70,6 +76,9 @@ def create_default_tool_executor() -> ToolExecutor:
     executor.register(SearchFilesHandler())
     executor.register(GetRepositoryOverviewHandler())
 
+    # Register file editing tools (SEARCH/REPLACE blocks)
+    executor.register(EditFileHandler())
+
     # Register code search tools
     executor.register(SearchCodeHandler())
     executor.register(FindSymbolHandler())
@@ -94,8 +103,11 @@ def create_default_tool_executor() -> ToolExecutor:
     executor.register(RenameFileHandler())
     executor.register(CreateSymlinkHandler())
     executor.register(ModifyFilesLocalHandler())
+    executor.register(CreateBranchLocalHandler())
+    executor.register(GetBranchesLocalHandler())
+    executor.register(GetDiffLocalHandler())
 
-    # Total: 20 tools (17 previous + 3 new local git tools)
+    # Total: 24 tools (17 previous + 6 local git tools + 1 edit tool)
     return executor
 
 
@@ -121,6 +133,8 @@ __all__ = [
     "ListFilesHandler",
     "SearchFilesHandler",
     "GetRepositoryOverviewHandler",
+    # File editing tools
+    "EditFileHandler",
     # Code search tools
     "SearchCodeHandler",
     "FindSymbolHandler",
@@ -137,4 +151,7 @@ __all__ = [
     "RenameFileHandler",
     "CreateSymlinkHandler",
     "ModifyFilesLocalHandler",
+    "CreateBranchLocalHandler",
+    "GetBranchesLocalHandler",
+    "GetDiffLocalHandler",
 ]
