@@ -22,8 +22,52 @@ from .provider import (
     Usage
 )
 from ..utils.retry import retry_with_backoff
+from ..utils.content_fixes import fix_model_html_escaping, remove_invalid_chars
 
 logger = logging.getLogger(__name__)
+
+
+def unescape_gemini_content(content: str) -> str:
+    """
+    Unescape content that Gemini double-escapes.
+
+    Gemini has a tendency to double-escape special characters in function
+    call arguments and file content. This function reverses that.
+    """
+    if not isinstance(content, str):
+        return content
+
+    return (content
+            .replace('\\n', '\n')
+            .replace("\\'", "'")
+            .replace('\\"', '"')
+            .replace('\\r', '\r')
+            .replace('\\t', '\t'))
+
+
+def remove_markdown_artifacts(content: str) -> str:
+    """
+    Remove markdown code block markers that Gemini sometimes adds.
+
+    Gemini may wrap content in ```language or ``` markers.
+    This is common in file content or SEARCH/REPLACE blocks.
+    """
+    if not isinstance(content, str):
+        return content
+
+    # Remove leading code block marker
+    if content.startswith('```'):
+        lines = content.split('\n')
+        # Remove first line (```language or just ```)
+        content = '\n'.join(lines[1:])
+
+    # Remove trailing code block marker
+    if content.endswith('```'):
+        lines = content.split('\n')
+        # Remove last line (```)
+        content = '\n'.join(lines[:-1])
+
+    return content.strip()
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -139,9 +183,13 @@ class GeminiProvider(BaseLLMProvider):
             gemini_tools = self._convert_tools_to_gemini_format(tools)
 
         # Build configuration using types.GenerateContentConfig
+        if "pro" in self.model_id.lower():
+            actual_max_tokens = max(max_tokens, 65536)
+        else:
+            actual_max_tokens = max(max_tokens, 32768)
         config_params = {
-            'temperature': temperature,
-            'max_output_tokens': max_tokens,
+            'temperature': 0,
+            'max_output_tokens': actual_max_tokens,
         }
 
         # Add system instruction if provided
@@ -151,16 +199,18 @@ class GeminiProvider(BaseLLMProvider):
         # Add tools if provided
         if gemini_tools:
             config_params['tools'] = gemini_tools
-            # Disable automatic function calling
-            config_params['automatic_function_calling'] = types.AutomaticFunctionCallingConfig(
-                disable=True
+            config_params['tool_config'] = types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode=types.FunctionCallingConfigMode.ANY
+                )
             )
+            logger.debug(f"🔧 Tool calling mode set to ANY (forced) for {len(gemini_tools[0].function_declarations)} tools")
 
         # Create typed config object
         config = types.GenerateContentConfig(**config_params)
 
         logger.debug(f"Creating Gemini message with {len(gemini_messages)} messages, "
-                    f"max_tokens={max_tokens}, tools={'enabled' if gemini_tools else 'disabled'}")
+                    f"max_tokens={max_tokens} → actual={actual_max_tokens}, tools={'enabled' if gemini_tools else 'disabled'}")
 
         # Generate content using the new API
         response = self.client.models.generate_content(
@@ -171,8 +221,19 @@ class GeminiProvider(BaseLLMProvider):
 
         # Log response details
         if hasattr(response, 'usage_metadata'):
-            logger.debug(f"Token usage: input={response.usage_metadata.prompt_token_count}, "
-                        f"output={response.usage_metadata.candidates_token_count}")
+            output_tokens = response.usage_metadata.candidates_token_count
+            # Handle None case - some responses don't have token counts yet
+            if output_tokens is not None:
+                utilization = (output_tokens / actual_max_tokens) * 100 if actual_max_tokens > 0 else 0
+                logger.debug(f"Token usage: input={response.usage_metadata.prompt_token_count}, "
+                            f"output={output_tokens}/{actual_max_tokens} ({utilization:.1f}%)")
+                # Warn if approaching limit (>80% utilization)
+                if utilization > 80:
+                    logger.warning(f"⚠️ High output token usage: {output_tokens}/{actual_max_tokens} ({utilization:.1f}%) - "
+                                 f"consider increasing max_tokens or simplifying prompts")
+            else:
+                logger.debug(f"Token usage: input={response.usage_metadata.prompt_token_count}, "
+                            f"output=unknown (not yet available)")
 
         logger.debug(f"Response received with {len(response.candidates) if hasattr(response, 'candidates') else 0} candidates")
 
@@ -201,9 +262,13 @@ class GeminiProvider(BaseLLMProvider):
             gemini_tools = self._convert_tools_to_gemini_format(tools)
 
         # Build configuration using types.GenerateContentConfig
+        if "pro" in self.model_id.lower():
+            actual_max_tokens = max(max_tokens, 65536)
+        else:
+            actual_max_tokens = max(max_tokens, 32768)
         config_params = {
-            'temperature': temperature,
-            'max_output_tokens': max_tokens,
+            'temperature': 0,
+            'max_output_tokens': actual_max_tokens,
         }
 
         # Add system instruction if provided
@@ -213,10 +278,12 @@ class GeminiProvider(BaseLLMProvider):
         # Add tools if provided
         if gemini_tools:
             config_params['tools'] = gemini_tools
-            # Disable automatic function calling
-            config_params['automatic_function_calling'] = types.AutomaticFunctionCallingConfig(
-                disable=True
+            config_params['tool_config'] = types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode=types.FunctionCallingConfigMode.ANY
+                )
             )
+            logger.debug(f"🔧 Tool calling mode set to ANY (forced) for {len(gemini_tools[0].function_declarations)} tools")
 
         # Create typed config object
         config = types.GenerateContentConfig(**config_params)
@@ -250,6 +317,60 @@ class GeminiProvider(BaseLLMProvider):
             "parts": [{"text": "..."}, ...]
         }
         """
+        # Turn-aware truncation to prevent context overflow
+        GEMINI_MAX_HISTORY_MESSAGES = 100
+        original_count = len(messages)
+
+        if original_count > GEMINI_MAX_HISTORY_MESSAGES:
+            # Find the first user message
+            first_user_idx = None
+            for i, msg in enumerate(messages):
+                if msg["role"] == "user":
+                    first_user_idx = i
+                    break
+
+            # Find safe truncation point by working backwards
+            min_truncate_at = (first_user_idx + 1) if first_user_idx is not None else 0
+            truncate_at = max(min_truncate_at, len(messages) - GEMINI_MAX_HISTORY_MESSAGES)
+
+            # Scan forward to find a safe truncation point (start of a new turn)
+            for i in range(truncate_at, len(messages)):
+                msg = messages[i]
+                if msg["role"] == "user":
+                    content = msg["content"]
+                    # Check if this user message contains tool_result
+                    has_tool_result = False
+                    if isinstance(content, list):
+                        has_tool_result = any(
+                            isinstance(block, dict) and block.get("type") == "tool_result"
+                            for block in content
+                        )
+
+                    # Safe truncation point found
+                    if not has_tool_result:
+                        truncate_at = i
+                        break
+
+            if truncate_at > min_truncate_at:
+                if first_user_idx is not None and first_user_idx < truncate_at:
+                    first_message = messages[first_user_idx]
+                    messages = [first_message] + messages[truncate_at:]
+                    logger.info(
+                        f"Gemini optimization: Truncating conversation history from {original_count} to "
+                        f"{len(messages)} messages (preserving first message + recent {len(messages)-1} messages)"
+                    )
+                else:
+                    messages = messages[truncate_at:]
+                    logger.info(
+                        f"Gemini optimization: Truncating conversation history from {original_count} to "
+                        f"{len(messages)} messages (turn-aware to preserve function call/response pairs)"
+                    )
+            else:
+                logger.warning(
+                    f"Gemini optimization: Could not find safe truncation point in {original_count} messages, "
+                    f"keeping all messages (may risk context overflow)"
+                )
+
         formatted = []
         # Track mapping from tool_use_id to function name for function responses
         tool_use_id_to_name = {}
@@ -277,8 +398,6 @@ class GeminiProvider(BaseLLMProvider):
                             parts.append({"text": block.get("text", "")})
 
                         elif block_type == "tool_use":
-                            # Track tool_use blocks from assistant messages
-                            # We need this mapping to correctly format function responses later
                             tool_use_id = block.get("id", "")
                             function_name = block.get("name", "")
                             if tool_use_id and function_name:
@@ -295,6 +414,38 @@ class GeminiProvider(BaseLLMProvider):
                             if not function_name:
                                 logger.warning(f"Could not find function name for tool_use_id: {tool_use_id}")
                                 continue
+
+                            # Truncate large tool results based on tool type
+                            MAX_CODE_FILE_CHARS = 50000
+                            MAX_SEARCH_CHARS = 50000
+                            MAX_OUTPUT_CHARS = 5000
+
+                            if function_name in ("read_file", "search_code", "grep_pattern", "search_files"):
+                                max_chars = MAX_CODE_FILE_CHARS
+                            elif function_name in ("list_files", "list_directory"):
+                                max_chars = MAX_SEARCH_CHARS
+                            else:
+                                max_chars = MAX_OUTPUT_CHARS
+
+                            if isinstance(result_content, str) and len(result_content) > max_chars:
+                                original_length = len(result_content)
+                                if function_name == "read_file":
+                                    truncation_notice = (
+                                        f"\n\n[... Content truncated at {max_chars} chars (file is {original_length} chars). "
+                                        f"Use search_code or grep_pattern to find specific sections you need to edit.]"
+                                    )
+                                else:
+                                    truncation_notice = (
+                                        f"\n\n[... Output truncated. Original length: {original_length} chars. "
+                                        f"Showing first {max_chars} chars only.]"
+                                    )
+
+                                result_content = result_content[:max_chars] + truncation_notice
+                                logger.info(
+                                    f"Truncated {function_name} result: "
+                                    f"{original_length} → {len(result_content)} chars "
+                                    f"(saved ~{(original_length - len(result_content)) // 4} tokens)"
+                                )
 
                             # Use typed Part object for function response
                             function_response_part = types.Part.from_function_response(
@@ -363,45 +514,115 @@ class GeminiProvider(BaseLLMProvider):
         try:
             if hasattr(response, 'text') and response.text:
                 content_blocks.append({"type": "text", "text": response.text})
-        except ValueError:
+        except ValueError as e:
             # response.text raises ValueError if there's no text (e.g., only function calls)
-            pass
+            logger.debug(f"No text in response: {e}")
 
-        # Extract function calls (tool uses)
+        malformed_calls = []
+
+        if not hasattr(response, 'candidates') or not response.candidates:
+            logger.warning("Response has no candidates")
+
         if hasattr(response, 'candidates') and response.candidates:
             candidate = response.candidates[0]
+
+            if not hasattr(candidate, 'content'):
+                logger.warning("Candidate has no content attribute")
+            elif not hasattr(candidate.content, 'parts'):
+                logger.warning("Candidate content has no parts attribute")
+            elif candidate.content.parts is None:
+                logger.warning("Candidate content parts is None")
+
             if (hasattr(candidate, 'content') and
                 hasattr(candidate.content, 'parts') and
                 candidate.content.parts is not None):
+
+                if not candidate.content.parts:
+                    logger.warning("Response has content but no parts")
+
                 tool_call_index = 0
                 for part in candidate.content.parts:
                     if hasattr(part, 'function_call'):
                         fc = part.function_call
 
-                        # Validate function call has a non-empty name
                         if not hasattr(fc, 'name') or not fc.name or fc.name.strip() == "":
-                            logger.warning(f"Skipping malformed function call with empty name")
+                            args_info = dict(fc.args) if hasattr(fc, 'args') and fc.args else {}
+                            logger.warning(f"Skipping malformed function call with empty name. Args: {args_info}")
+                            malformed_calls.append(args_info)
                             continue
 
-                        # Convert to Anthropic tool_use format
+                        raw_args = dict(fc.args) if fc.args else {}
+                        cleaned_args = {}
+
+                        for key, value in raw_args.items():
+                            if isinstance(value, str):
+                                value = remove_markdown_artifacts(value)
+                                value = unescape_gemini_content(value)
+                                value = fix_model_html_escaping(value)
+                                value = remove_invalid_chars(value)
+                            cleaned_args[key] = value
+
+                        logger.debug(f"Tool call: {fc.name} (args cleaned: {len(raw_args)} params)")
+
                         content_blocks.append({
                             "type": "tool_use",
                             "id": f"tool_{tool_call_index}",  # Generate ID
                             "name": fc.name,
-                            "input": dict(fc.args) if fc.args else {}
+                            "input": cleaned_args
                         })
                         tool_call_index += 1
 
-        # If no content blocks, return empty text
-        if not content_blocks:
-            content_blocks = [{"type": "text", "text": ""}]
+                    elif hasattr(part, 'text') and part.text:
+                        if not any(b.get('type') == 'text' for b in content_blocks):
+                            content_blocks.append({"type": "text", "text": part.text})
 
-        # Log parsed content
+                    elif not hasattr(part, 'function_call'):
+                        logger.debug(f"Encountered non-function-call part: {type(part).__name__}")
+
+        if not content_blocks and malformed_calls:
+            error_msg = (
+                "I encountered an issue with my tool calls. "
+                "Let me break this down into smaller steps:\n"
+                "1. I'll read one file at a time\n"
+                "2. I'll use simple, focused tool calls\n"
+                "3. I'll avoid complex nested operations\n\n"
+                "Let me try again with a simpler approach."
+            )
+            logger.error(f"All function calls were malformed ({len(malformed_calls)}), returning recovery message")
+            content_blocks = [{"type": "text", "text": error_msg}]
+        elif not content_blocks:
+            if hasattr(response, 'candidates') and response.candidates:
+                candidate = response.candidates[0]
+                finish_reason = getattr(candidate, 'finish_reason', 'UNKNOWN')
+                safety_ratings = getattr(candidate, 'safety_ratings', [])
+                has_parts = hasattr(candidate, 'content') and hasattr(candidate.content, 'parts')
+                parts_value = candidate.content.parts if has_parts else None
+
+                logger.error(
+                    f"Empty response - finish_reason: {finish_reason}, "
+                    f"safety_ratings: {safety_ratings}, has_parts: {has_parts}"
+                )
+            else:
+                logger.error("Empty response: No candidates")
+
+            fallback_msg = (
+                "I need to proceed more carefully. Let me break this task into smaller steps:\n"
+                "1. First, I'll identify what I need to do\n"
+                "2. Then, I'll use one tool at a time\n"
+                "3. I'll verify each step before proceeding\n\n"
+                "Starting with the first step now."
+            )
+            logger.warning("Response has no content blocks, returning recovery message")
+            content_blocks = [{"type": "text", "text": fallback_msg}]
+
         tool_uses = [b for b in content_blocks if b.get("type") == "tool_use"]
         if tool_uses:
             logger.debug(f"Parsed {len(tool_uses)} tool use(s) from response")
         else:
-            logger.debug(f"Parsed text response (no tool uses)")
+            logger.debug("Parsed text response (no tool uses)")
+
+        if malformed_calls and tool_uses:
+            logger.warning(f"Skipped {len(malformed_calls)} malformed call(s), parsed {len(tool_uses)} valid")
 
         # Extract usage metadata
         usage = None
@@ -413,17 +634,38 @@ class GeminiProvider(BaseLLMProvider):
                 total_tokens=getattr(um, 'total_token_count', 0)
             )
 
-        # Determine stop reason
         stop_reason = None
         if hasattr(response, 'candidates') and response.candidates:
             candidate = response.candidates[0]
+
+            if hasattr(candidate, 'safety_ratings') and candidate.safety_ratings:
+                logger.debug(f"Safety ratings: {candidate.safety_ratings}")
+
             if hasattr(candidate, 'finish_reason'):
-                # Map Gemini finish reasons to Anthropic-like reasons
                 finish_reason = str(candidate.finish_reason)
+                logger.debug(f"Gemini finish_reason: {finish_reason}")
+
                 if 'STOP' in finish_reason:
                     stop_reason = "end_turn"
                 elif 'MAX_TOKENS' in finish_reason:
                     stop_reason = "max_tokens"
+                elif 'MALFORMED_FUNCTION_CALL' in finish_reason:
+                    logger.warning(f"Malformed function call: {finish_reason}")
+                    stop_reason = "end_turn"
+                elif 'SAFETY' in finish_reason:
+                    logger.warning(f"Safety filter triggered: {finish_reason}")
+                    stop_reason = "stop_sequence"
+                elif 'RECITATION' in finish_reason:
+                    logger.warning(f"Recitation detected: {finish_reason}")
+                    stop_reason = "stop_sequence"
+                elif 'OTHER' in finish_reason:
+                    logger.warning(f"Unspecified stop reason: {finish_reason}")
+                    stop_reason = "end_turn"
+                else:
+                    logger.warning(f"Unknown finish_reason: {finish_reason}")
+                    stop_reason = "end_turn"
+            else:
+                logger.warning("Candidate has no finish_reason attribute")
 
         return AssistantMessage(
             content=content_blocks,
@@ -442,14 +684,12 @@ class GeminiProvider(BaseLLMProvider):
             "data": {}
         }
 
-        # Extract text if available
         try:
             if hasattr(chunk, 'text') and chunk.text:
                 chunk_data["data"]["text"] = chunk.text
         except ValueError:
             pass
 
-        # Extract function calls if available
         if hasattr(chunk, 'candidates') and chunk.candidates:
             candidate = chunk.candidates[0]
             if (hasattr(candidate, 'content') and
