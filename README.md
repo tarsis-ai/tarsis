@@ -12,7 +12,7 @@ Tarsis is an autonomous AI agent that implements GitHub issues using a custom re
 - **Advanced Multi-Tier Validation**: 5-tier validation system (tests → static analysis → linting → syntax → dependency validation)
 - **Local Repository Operations**: Full local clone management with branch operations and lifecycle management
 - **Conventional Commits**: AI-powered commit message generation with validation and formatting
-- **Tool-Based Architecture**: 20 production tools for GitHub operations, file management, code search, validation, and local git operations
+- **Tool-Based Architecture**: 25 production tools for GitHub operations, file management, code search, validation, and local git operations
 - **Extensible Design**: Modular prompt system and plugin-style tool architecture
 
 ## Quick Start
@@ -155,18 +155,71 @@ GitHub Webhook → AgentTask (recursive loop) → LLM Provider (Claude/Ollama/Ge
     ┌──────────────────┼──────────────────────┐
     ↓                  ↓                      ↓
 GitHub Tools     File Operations     Code Search & Discovery
-(6 tools)           (4 tools)              (4 tools)
+(6 tools)           (5 tools)              (4 tools)
     ↓                  ↓                      ↓
 Task Tools      Validation Tools      Local Git Operations
-(2 tools)           (1 tool)              (3 tools)
+(3 tools)           (1 tool)              (6 tools)
 ```
 
-The agent autonomously plans and executes tasks using 20 production tools across multiple categories.
+The agent autonomously plans and executes tasks using **25 production tools** across multiple categories.
 
-## Current Status (v0.3.1)
+## Tools
+
+Tarsis provides 25 production tools organized into 6 categories:
+
+### GitHub Tools (6)
+| Tool | Description |
+|------|-------------|
+| `read_issue` | Read GitHub issue details, title, description, and comments |
+| `create_branch` | Create a new branch for implementing the issue |
+| `modify_file` | Create or update a single file with AI-powered commit messages |
+| `commit_changes` | Commit multiple files atomically (single or multi-commit modes) |
+| `create_pull_request` | Create a pull request with validation status |
+| `post_comment` | Post comments on GitHub issues for status updates |
+
+### File Tools (5)
+| Tool | Description |
+|------|-------------|
+| `read_file` | Read file contents with truncation protection for large files |
+| `list_files` | List files with filtering by directory, extension, or category |
+| `search_files` | Search for files by name pattern using glob syntax |
+| `get_repository_overview` | Get comprehensive repository overview (structure, languages, key files) |
+| `edit_file` | Edit files using precise SEARCH/REPLACE blocks (diff-based editing) |
+
+### Code Search Tools (4)
+| Tool | Description |
+|------|-------------|
+| `search_code` | Search within file contents for text or patterns |
+| `find_symbol` | Find symbol definitions (functions, classes, methods, interfaces) |
+| `grep_pattern` | Advanced regex pattern search with context lines |
+| `discover_relevant_files` | Intelligent file discovery using hybrid search + LLM reasoning |
+
+### Task Tools (3)
+| Tool | Description |
+|------|-------------|
+| `attempt_completion` | Signal task completion and end the agent loop |
+| `ask_followup_question` | Ask user for clarification (interactive mode only) |
+| `create_plan` | Create a detailed implementation plan before coding |
+
+### Validation Tools (1)
+| Tool | Description |
+|------|-------------|
+| `run_validation` | Multi-tier validation: tests → static analysis → linting → syntax checking |
+
+### Local Git Tools (6)
+| Tool | Description |
+|------|-------------|
+| `rename_file` | Rename/move files while preserving complete git history |
+| `create_symlink` | Create symbolic links in the repository |
+| `modify_files_local` | Batch file operations (create/update/delete/rename) via local git |
+| `create_branch_local` | Create branches via local git (faster, works offline) |
+| `get_branches_local` | List and inspect local and remote branches |
+| `get_diff_local` | Get git diff between commits, branches, or working directory |
+
+## Current Status (v0.4.0)
 
 - ✅ Core agentic architecture (recursive agent loop)
-- ✅ 23 production tools (GitHub, file operations, code search, validation, local git operations)
+- ✅ 25 production tools (GitHub, file operations, code search, validation, local git operations)
 - ✅ Multi-provider LLM support (Anthropic, Ollama, Google)
 - ✅ Intelligent file discovery and code search (hybrid approach with ripgrep)
 - ✅ **Advanced multi-tier validation system** (5 tiers: tests → static analysis → linting → syntax → dependency)
