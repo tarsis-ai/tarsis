@@ -18,8 +18,54 @@ from .provider import (
     Usage
 )
 from ..utils.retry import retry_with_backoff
+from ..utils.content_fixes import fix_model_html_escaping, remove_invalid_chars
 
 logger = logging.getLogger(__name__)
+
+
+def unescape_ollama_content(content: str) -> str:
+    """
+    Unescape content that Ollama/local models might double-escape.
+
+    Local models sometimes double-escape special characters in function
+    call arguments and file content. This function reverses that.
+
+    Based on Gemini provider's approach.
+    """
+    if not isinstance(content, str):
+        return content
+
+    return (content
+            .replace('\\n', '\n')
+            .replace("\\'", "'")
+            .replace('\\"', '"')
+            .replace('\\r', '\r')
+            .replace('\\t', '\t'))
+
+
+def remove_markdown_artifacts(content: str) -> str:
+    """
+    Remove markdown code block markers that models sometimes add.
+
+    Models may wrap content in ```language or ``` markers.
+    This is common in file content or SEARCH/REPLACE blocks.
+    """
+    if not isinstance(content, str):
+        return content
+
+    # Remove leading code block marker
+    if content.startswith('```'):
+        lines = content.split('\n')
+        # Remove first line (```language or just ```)
+        content = '\n'.join(lines[1:])
+
+    # Remove trailing code block marker
+    if content.endswith('```'):
+        lines = content.split('\n')
+        # Remove last line (```)
+        content = '\n'.join(lines[:-1])
+
+    return content.strip()
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -123,12 +169,14 @@ class OllamaProvider(BaseLLMProvider):
         Check if model supports tool calling.
 
         Models known to support tools:
-        - qwen2.5-coder
+        - qwen2.5-coder, qwen3-coder
         - llama3.1 (8B and larger)
+        - llama3.2
+        - phi4 (Microsoft's latest)
         - mistral (some versions)
         """
         model_lower = model_id.lower()
-        tool_capable_models = ["qwen2.5", "llama3.1", "llama3.2"]
+        tool_capable_models = ["qwen2.5", "qwen3", "llama3.1", "llama3.2", "phi4", "phi-4"]
         return any(name in model_lower for name in tool_capable_models)
 
     def _estimate_context_window(self) -> int:
@@ -144,10 +192,14 @@ class OllamaProvider(BaseLLMProvider):
             return 8192
 
         # Defaults for common models
-        if "qwen" in model_lower:
-            return 32768
+        if "qwen3" in model_lower:
+            return 32768  # Qwen3 has 32K context
+        elif "qwen" in model_lower:
+            return 32768  # Qwen2.5 has 32K context
         elif "llama3" in model_lower:
             return 8192
+        elif "phi4" in model_lower or "phi-4" in model_lower:
+            return 16384  # Phi-4 has 16K context
 
         # Conservative default
         return 4096
@@ -313,6 +365,17 @@ class OllamaProvider(BaseLLMProvider):
         # Format messages for Ollama
         ollama_messages = self._format_messages_for_ollama(effective_system_prompt, messages)
 
+        if not ollama_messages:
+            raise ValueError("Cannot send request to Ollama with empty messages array")
+
+        # Validate at least one message has non-empty content
+        has_content = any(
+            msg.get("content") and str(msg.get("content")).strip()
+            for msg in ollama_messages
+        )
+        if not has_content:
+            raise ValueError("Cannot send request to Ollama - all messages have empty content")
+
         # Build request
         request_data = {
             "model": self.model_id,
@@ -339,10 +402,33 @@ class OllamaProvider(BaseLLMProvider):
 
             response_data = response.json()
 
-            # Log response metadata
-            if "prompt_eval_count" in response_data:
-                logger.debug(f"Token usage: prompt={response_data.get('prompt_eval_count')}, "
-                           f"completion={response_data.get('eval_count')}")
+            # OLLAMA OPTIMIZATION: Token usage monitoring with warnings
+            # Log response metadata with utilization percentage
+            # Estimate max tokens based on model context window
+            estimated_max_tokens = self.model_info.context_window
+
+            if "prompt_eval_count" in response_data or "eval_count" in response_data:
+                input_tokens = response_data.get('prompt_eval_count', 0)
+                output_tokens = response_data.get('eval_count', 0)
+                total_tokens = input_tokens + output_tokens
+
+                # Calculate utilization (warn if approaching context limit)
+                utilization = (total_tokens / estimated_max_tokens) * 100 if estimated_max_tokens > 0 else 0
+
+                logger.debug(f"Token usage: input={input_tokens}, output={output_tokens}, "
+                           f"total={total_tokens}/{estimated_max_tokens} ({utilization:.1f}%)")
+
+                # Warn if approaching limit (>80% utilization)
+                if utilization > 80:
+                    logger.warning(f"⚠️ High context usage: {total_tokens}/{estimated_max_tokens} ({utilization:.1f}%) - "
+                                 f"approaching context limit. Consider truncating history or using fewer tools.")
+
+                # Also warn if output is approaching max_tokens parameter
+                if output_tokens > 0:
+                    output_utilization = (output_tokens / max_tokens) * 100 if max_tokens > 0 else 0
+                    if output_utilization > 80:
+                        logger.warning(f"⚠️ High output token usage: {output_tokens}/{max_tokens} ({output_utilization:.1f}%) - "
+                                     f"response may have been cut off. Consider increasing max_tokens.")
 
             # Parse response
             return self._parse_ollama_response(response_data, use_prompt_based=not use_structured)
@@ -350,10 +436,14 @@ class OllamaProvider(BaseLLMProvider):
         except Exception as e:
             error_msg = str(e).lower()
 
-            # Check if it's a grammar-related error
-            if use_structured and ("grammar" in error_msg or "unexpected empty" in error_msg):
+            # Check if it's a grammar-related error or 400 Bad Request (often caused by grammar parser)
+            is_grammar_error = "grammar" in error_msg or "unexpected empty" in error_msg
+            is_bad_request = "400" in error_msg or "bad request" in error_msg
+
+            if use_structured and (is_grammar_error or is_bad_request):
                 logger.warning(
-                    f"Grammar parser error detected, falling back to prompt-based tool calling: {e}"
+                    f"Structured output error detected (grammar parser or context overflow), "
+                    f"falling back to prompt-based tool calling: {e}"
                 )
 
                 # Retry with prompt-based approach
@@ -428,10 +518,14 @@ class OllamaProvider(BaseLLMProvider):
         except Exception as e:
             error_msg = str(e).lower()
 
-            # Check if it's a grammar-related error
-            if use_structured and ("grammar" in error_msg or "unexpected empty" in error_msg):
+            # Check if it's a grammar-related error or 400 Bad Request
+            is_grammar_error = "grammar" in error_msg or "unexpected empty" in error_msg
+            is_bad_request = "400" in error_msg or "bad request" in error_msg
+
+            if use_structured and (is_grammar_error or is_bad_request):
                 logger.warning(
-                    f"Grammar parser error in streaming, falling back to prompt-based: {e}"
+                    f"Structured output error in streaming (grammar parser or context overflow), "
+                    f"falling back to prompt-based: {e}"
                 )
 
                 # Retry with prompt-based approach
@@ -463,7 +557,51 @@ class OllamaProvider(BaseLLMProvider):
         Convert Anthropic-style messages to Ollama format.
 
         Ollama uses a simpler format with role and content.
+        Includes turn-aware truncation to prevent context overflow.
         """
+        # Turn-aware truncation for context management
+        OLLAMA_MAX_HISTORY_MESSAGES = 50
+        original_count = len(messages)
+
+        if original_count > OLLAMA_MAX_HISTORY_MESSAGES:
+            first_user_idx = None
+            for i, msg in enumerate(messages):
+                if msg["role"] == "user":
+                    first_user_idx = i
+                    break
+
+            min_truncate_at = (first_user_idx + 1) if first_user_idx is not None else 0
+            truncate_at = max(min_truncate_at, len(messages) - OLLAMA_MAX_HISTORY_MESSAGES)
+
+            for i in range(truncate_at, len(messages)):
+                msg = messages[i]
+                if msg["role"] == "user":
+                    content = msg["content"]
+                    has_tool_result = False
+                    if isinstance(content, list):
+                        has_tool_result = any(
+                            isinstance(block, dict) and block.get("type") == "tool_result"
+                            for block in content
+                        )
+
+                    if not has_tool_result:
+                        truncate_at = i
+                        break
+
+            if truncate_at > min_truncate_at:
+                if first_user_idx is not None and first_user_idx < truncate_at:
+                    first_message = messages[first_user_idx]
+                    messages = [first_message] + messages[truncate_at:]
+                    logger.info(f"Truncating from {original_count} to {len(messages)} messages")
+                else:
+                    messages = messages[truncate_at:]
+                    logger.info(f"Truncating from {original_count} to {len(messages)} messages")
+            else:
+                logger.warning(f"Could not find safe truncation point in {original_count} messages")
+
+        if not messages:
+            raise ValueError("Cannot send request to Ollama with no messages")
+
         formatted = []
 
         # Add system message first
@@ -473,28 +611,85 @@ class OllamaProvider(BaseLLMProvider):
                 "content": system_prompt
             })
 
-        # Convert messages
+        # Track mapping from tool_use_id to function name for function responses
+        tool_use_id_to_name = {}
+
+        # Convert messages with tool result truncation
         for msg in messages:
             role = msg["role"]
             content = msg["content"]
 
             # Simplify content to string if it's complex
             if isinstance(content, list):
-                # Extract text from content blocks
+                # Extract text from content blocks and truncate tool results
                 text_parts = []
                 for block in content:
                     if isinstance(block, dict):
-                        if block.get("type") == "text":
+                        block_type = block.get("type")
+
+                        if block_type == "text":
                             text_parts.append(block.get("text", ""))
-                        elif block.get("type") == "tool_result":
+
+                        elif block_type == "tool_use":
+                            tool_use_id = block.get("id", "")
+                            function_name = block.get("name", "")
+                            if tool_use_id and function_name:
+                                tool_use_id_to_name[tool_use_id] = function_name
+
+                        elif block_type == "tool_result":
+                            tool_use_id = block.get("tool_use_id", "")
+                            result_content = block.get("content", "")
+
+                            function_name = tool_use_id_to_name.get(tool_use_id, tool_use_id)
+
+                            MAX_CODE_FILE_CHARS = 20000
+                            MAX_SEARCH_CHARS = 20000
+                            MAX_OUTPUT_CHARS = 3000
+
+                            if function_name in ("read_file", "search_code", "grep_pattern", "search_files"):
+                                max_chars = MAX_CODE_FILE_CHARS
+                            elif function_name in ("list_files", "list_directory"):
+                                max_chars = MAX_SEARCH_CHARS
+                            else:
+                                max_chars = MAX_OUTPUT_CHARS
+
+                            if isinstance(result_content, str) and len(result_content) > max_chars:
+                                original_length = len(result_content)
+                                if function_name == "read_file":
+                                    truncation_notice = (
+                                        f"\n\n[... Content truncated at {max_chars} chars (file is {original_length} chars). "
+                                        f"Use search_code or grep_pattern to find specific sections you need to edit.]"
+                                    )
+                                else:
+                                    truncation_notice = (
+                                        f"\n\n[... Output truncated. Showing first {max_chars} chars only.]"
+                                    )
+
+                                result_content = result_content[:max_chars] + truncation_notice
+                                logger.info(
+                                    f"Truncated {function_name} result: "
+                                    f"{original_length} → {len(result_content)} chars "
+                                    f"(saved ~{(original_length - len(result_content)) // 4} tokens)"
+                                )
+
                             # Format tool results as text
-                            text_parts.append(f"Tool result: {block.get('content', '')}")
+                            text_parts.append(f"Tool result: {result_content}")
+
                 content = "\n".join(text_parts)
 
-            formatted.append({
-                "role": role,
-                "content": content
-            })
+            # Skip messages with completely empty content (causes Ollama to fail)
+            if content and content.strip():
+                formatted.append({
+                    "role": role,
+                    "content": content
+                })
+            else:
+                logger.warning(f"Skipping message with empty content (role={role})")
+
+        non_system_messages = [m for m in formatted if m["role"] != "system"]
+        if not non_system_messages:
+            logger.error("All messages filtered out (empty content)")
+            formatted.append({"role": "user", "content": "Please proceed with the task."})
 
         return formatted
 
@@ -567,48 +762,84 @@ class OllamaProvider(BaseLLMProvider):
         if not content:
             logger.debug("Content is empty (may have tool calls instead)")
 
+        # Track if we encountered malformed function calls
+        malformed_calls = []
+
         # Check for structured tool calls (from grammar-based approach)
         tool_calls = message_data.get("tool_calls", [])
         if tool_calls:
-            # Convert to Anthropic-style content blocks
+            # Convert to Anthropic-style content blocks with validation and cleaning
             content_blocks = []
             if content:
                 content_blocks.append({"type": "text", "text": content})
 
             for tool_call in tool_calls:
+                function_name = tool_call.get("function", {}).get("name", "")
+                if not function_name or function_name.strip() == "":
+                    logger.warning(f"Skipping malformed tool call: {tool_call}")
+                    malformed_calls.append(tool_call)
+                    continue
+
                 # Parse arguments - in OpenAI format it's a JSON string
                 arguments = tool_call.get("function", {}).get("arguments", {})
                 if isinstance(arguments, str):
                     try:
                         arguments = json.loads(arguments)
-                        logger.debug(f"Parsed tool arguments from JSON string: {arguments}")
+                        logger.debug(f"Parsed tool arguments from JSON string")
                     except json.JSONDecodeError as e:
-                        logger.error(f"Failed to parse tool arguments JSON: {arguments}, error: {e}")
+                        logger.error(f"Failed to parse tool arguments JSON: {arguments[:100]}, error: {e}")
                         arguments = {}
+
+                cleaned_args = {}
+                for key, value in arguments.items():
+                    if isinstance(value, str):
+                        value = remove_markdown_artifacts(value)
+                        value = unescape_ollama_content(value)
+                        value = fix_model_html_escaping(value)
+                        value = remove_invalid_chars(value)
+                    cleaned_args[key] = value
+
+                logger.debug(f"Tool call: {function_name} (args cleaned: {len(cleaned_args)} params)")
 
                 content_blocks.append({
                     "type": "tool_use",
-                    "id": tool_call.get("id", ""),
-                    "name": tool_call.get("function", {}).get("name", ""),
-                    "input": arguments
+                    "id": tool_call.get("id", f"tool_{len(content_blocks)}"),
+                    "name": function_name,
+                    "input": cleaned_args
                 })
-            content = content_blocks
-            logger.debug(f"Extracted {len(tool_calls)} structured tool calls")
 
-        # Check for prompt-based tool calls (from text parsing)
+            content = content_blocks
+            logger.debug(f"Extracted {len(tool_calls)} structured tool calls ({len(content_blocks)} valid)")
+
         elif use_prompt_based and content:
             parsed_tool_calls = self._parse_text_tool_calls(content)
 
             if parsed_tool_calls:
-                # Convert to Anthropic-style content blocks
                 content_blocks = []
 
                 for i, tool_call in enumerate(parsed_tool_calls):
+                    function_name = tool_call.get("name", "")
+                    if not function_name or function_name.strip() == "":
+                        logger.warning(f"Skipping prompt-based tool call with empty name")
+                        malformed_calls.append(tool_call)
+                        continue
+
+                    # Apply content cleaning to arguments
+                    raw_args = tool_call.get("input", {})
+                    cleaned_args = {}
+                    for key, value in raw_args.items():
+                        if isinstance(value, str):
+                            value = remove_markdown_artifacts(value)
+                            value = unescape_ollama_content(value)
+                            value = fix_model_html_escaping(value)
+                            value = remove_invalid_chars(value)
+                        cleaned_args[key] = value
+
                     content_blocks.append({
                         "type": "tool_use",
-                        "id": f"tool_{i}",  # Generate a simple ID
-                        "name": tool_call["name"],
-                        "input": tool_call["input"]
+                        "id": f"tool_{i}",
+                        "name": function_name,
+                        "input": cleaned_args
                     })
 
                 content = content_blocks
@@ -617,12 +848,54 @@ class OllamaProvider(BaseLLMProvider):
                 content = [{"type": "text", "text": content}]
 
         elif content:
-            # Plain text response
             content = [{"type": "text", "text": content}]
         else:
-            # Handle empty content
-            logger.error("Ollama returned completely empty content - no text and no tool calls!")
             content = []
+
+        if not content and malformed_calls:
+            error_msg = (
+                "I encountered an issue with my tool calls. "
+                "Let me break this down into smaller steps:\n"
+                "1. I'll read one file at a time\n"
+                "2. I'll use simple, focused tool calls\n"
+                "3. I'll avoid complex nested operations\n\n"
+                "Let me try again with a simpler approach."
+            )
+            logger.error(f"All tool calls malformed ({len(malformed_calls)}), returning recovery message")
+            content = [{"type": "text", "text": error_msg}]
+
+        elif not content:
+            finish_reason = None
+            if "choices" in response:
+                finish_reason = response["choices"][0].get("finish_reason", "UNKNOWN")
+            else:
+                finish_reason = response.get("done_reason", "UNKNOWN")
+
+            logger.error(f"Empty response from Ollama: finish_reason={finish_reason}")
+
+            fallback_msg = (
+                "I need to proceed more carefully. Let me break this task into smaller steps:\n"
+                "1. First, I'll identify what I need to do\n"
+                "2. Then, I'll use one tool at a time\n"
+                "3. I'll verify each step before proceeding\n\n"
+                "Starting with the first step now."
+            )
+            logger.warning("Response has no content blocks, returning recovery message")
+            content = [{"type": "text", "text": fallback_msg}]
+
+        # Log parsed content
+        tool_uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if tool_uses:
+            logger.debug(f"Parsed {len(tool_uses)} tool use(s) from response")
+        else:
+            logger.debug(f"Parsed text response (no tool uses)")
+
+        # Log warning if we skipped malformed calls but still have valid content
+        if malformed_calls and tool_uses:
+            logger.warning(
+                f"Skipped {len(malformed_calls)} malformed tool call(s) "
+                f"but successfully parsed {len(tool_uses)} valid tool use(s)"
+            )
 
         # Extract usage if available
         usage = None
