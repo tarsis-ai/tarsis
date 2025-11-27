@@ -173,8 +173,8 @@ PERIODIC_CHECKPOINT_PROMPT = """You have completed {iteration} iterations. Time 
 PROGRESS SO FAR:
 - Files accessed: {files_accessed}
 - Files modified: {files_modified}
-- Validation performed: {validation_performed}
-- Validation passed: {validation_passed}
+- Created plan: {has_plan}
+- Made edits: {has_edits}
 
 TOOLS USED:
 {tools_used}
@@ -184,7 +184,7 @@ PREVIOUS REFLECTIONS:
 
 Reflect on your progress:
 
-1. **Progress Assessment**: Are you making good progress toward the goal?
+1. **Progress Assessment**: Are you making progress toward the goal?
    - Have you modified the right files?
    - Are you on track to complete the task?
    - Are you stuck or moving forward?
@@ -194,23 +194,18 @@ Reflect on your progress:
    - Is your understanding of the task correct?
    - Should you adjust your strategy?
 
-3. **Obstacles**: What obstacles or challenges have you encountered?
-   - Technical difficulties?
-   - Missing information?
-   - Unclear requirements?
+3. **Action vs. Planning Balance** (CRITICAL):
+   - If you have created a plan ({has_plan}) but have NOT made edits ({has_edits}), you are STUCK IN ANALYSIS PARALYSIS.
+   - If you have made edits ({has_edits}) but have NOT created a plan ({has_plan}), you are acting WITHOUT PLANNING.
+   - **CORRECTIVE ACTION REQUIRED**:
+     - If has_plan=True and has_edits=False: **STOP PLANNING. START EXECUTING IMMEDIATELY.**
+     - If has_plan=False and has_edits=True: This is acceptable for simple tasks.
+     - If has_plan=True and has_edits=True: Good! You are balancing planning and execution.
+     - If has_plan=False and has_edits=False: You need to either create a quick plan OR start executing directly.
 
-4. **Adjustments**: What adjustments should you make for the next phase?
-   - Different approach?
-   - Additional exploration?
-   - Different tools?
+4. **Next Steps**: What should you focus on next to complete the task?
 
-5. **Missing Steps**: What important steps might you be overlooking?
-   - Validation?
-   - Testing?
-   - Documentation?
-   - Error handling?
-
-Be honest about whether you're on the right track.
+Be honest about whether you're on the right track. If you're stuck in analysis paralysis or wasting iterations, ACKNOWLEDGE IT and commit to IMMEDIATE ACTION.
 
 REFLECTION:
 """
@@ -310,32 +305,95 @@ CRITICAL PRE-COMPLETION VERIFICATION:
    - Are any files mentioned in the requirements but NOT in your modified files list?
 
 3. **Test Coverage**:
-   - Does the task require tests?
-   - Have you created test files?
-   - Are the tests comprehensive?
+   - {test_coverage_check}
 
 4. **Documentation**:
-   - Does the task require documentation?
-   - Have you added necessary docs/comments?
+   - {documentation_check}
 
 5. **Validation Status**:
    - Did validation pass?
    - If no validation was run, should it have been?
    - Are there any uncaught errors?
 
-DECISION:
+DECISION REQUIREMENT:
+You MUST start your reflection with EXACTLY one of these:
+- "**DECISION: COMPLETE**" if ALL requirements are met
+- "**DECISION: INCOMPLETE**" if ANY requirements are missing
+
 Based on this verification, is the task TRULY complete, or are there missing requirements?
 
 If INCOMPLETE:
+- Start with "**DECISION: INCOMPLETE**"
 - List exactly what is missing
 - Explain why it was missed
 - Specify what needs to be done next
 
 If COMPLETE:
+- Start with "**DECISION: COMPLETE**"
 - Confirm that ALL requirements have been verified
 - List what was accomplished
 
 VERIFICATION REFLECTION:
+"""
+
+# ==============================================================================
+# Edit Thrashing Prompt
+# ==============================================================================
+
+EDIT_THRASHING_PROMPT = """⚠️ **EDIT THRASHING DETECTED** ⚠️
+
+You have made {edit_count} edits to `{file_path}`, but the net change is only **{net_change} lines**.
+
+This pattern indicates you are THRASHING - repeatedly editing the same file without making meaningful progress.
+
+**EDIT HISTORY:**
+{edit_history}
+
+**Root Cause Analysis**:
+Stop and think carefully about WHY you are stuck in this loop:
+
+1. **Incorrect Understanding**: Do you truly understand what needs to be changed?
+   - Have you fully analyzed the problem?
+   - Do you understand the existing code structure?
+   - Are you missing critical context?
+
+2. **Wrong Approach**: Is your approach fundamentally flawed?
+   - Are you trying to fix the symptom instead of the root cause?
+   - Should you be editing a different file?
+   - Do you need to read more code before editing?
+
+3. **Tool Misuse**: Are you using the edit_file tool incorrectly?
+   - Are your SEARCH/REPLACE blocks too specific or too vague?
+   - Are you repeatedly making the same mistake?
+   - Should you use a different editing strategy?
+
+4. **Missing Information**: What information do you need before proceeding?
+   - Do you need to search for related code?
+   - Should you examine test files to understand expected behavior?
+   - Do you need to understand class hierarchies or dependencies?
+
+**CORRECTIVE ACTIONS**:
+
+You MUST break this loop immediately. Choose ONE of these actions for your NEXT step:
+
+A. **STOP EDITING THIS FILE** - Read more context first:
+   - Search for related functions/classes
+   - Read test files to understand expected behavior
+   - Examine parent classes or related modules
+
+B. **CHANGE YOUR APPROACH** - Edit a different file:
+   - Maybe the fix belongs elsewhere
+   - Maybe you need to modify a base class or configuration
+   - Look for the actual root cause, not just symptoms
+
+C. **VALIDATE YOUR UNDERSTANDING** - Create a test case:
+   - Write a simple test to verify your understanding
+   - Run existing tests to see what actually fails
+   - Use validation tools to check your changes
+
+**Do NOT make another edit to `{file_path}` until you have a CLEAR understanding of what needs to be changed and WHY.**
+
+REFLECTION:
 """
 
 # ==============================================================================

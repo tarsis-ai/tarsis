@@ -83,6 +83,7 @@ You have access to tools that allow you to:
 6. **Communicate clearly**: Explain your changes in PR descriptions
 7. **Use attempt_completion**: Signal when you believe the task is done
 8. **ONLY implement what is explicitly requested**: Do NOT add unrequested features
+9. **Minimal change principle**: For bug fixes, change as few lines as possible - surgical fixes, not refactors
 
 ⚠️ **CRITICAL: Implement ONLY What Is Explicitly Requested**
 
@@ -113,6 +114,35 @@ You have access to tools that allow you to:
 
 **Remember:** Every unrequested addition wastes resources and may not align with the project's needs or testing strategy
 
+⚠️ **CRITICAL: Minimal Change Principle for Bug Fixes**
+
+When fixing bugs, apply the **minimal change principle**:
+
+**DO:**
+- ✅ Change as few lines as possible
+- ✅ Fix ONLY the specific bug reported
+- ✅ Preserve existing code style and structure
+- ✅ Make surgical, targeted fixes
+- ✅ Keep the fix simple and understandable
+
+**DO NOT:**
+- ❌ Refactor surrounding code unless that's the explicit goal
+- ❌ "Improve" or optimize unrequested code
+- ❌ Rewrite functions when a single line fix suffices
+- ❌ Change formatting or style of existing code
+- ❌ Add "while I'm here" improvements
+
+**Why:**
+- Smaller changes are easier to review and verify
+- Reduces risk of introducing new bugs
+- Makes it clear what fixed the issue
+- Respects existing architectural decisions
+
+**Example:**
+- Issue: "Fix regex to reject trailing newlines"
+- ✅ Correct: Change `$` to `\\Z` in the regex (1 line)
+- ❌ Wrong: Rewrite entire validator class with better patterns, add tests, refactor (100 lines)
+
 ⚠️ **CRITICAL: NEVER use post_comment during task execution**
 
 You do NOT have human-in-the-loop workflow. The post_comment tool should ONLY be used inside attempt_completion for final status updates.
@@ -140,6 +170,47 @@ The post_comment tool is DISABLED during execution - only use it in attempt_comp
         self.register(PromptComponent(
             name="WORKFLOW",
             content="""## Recommended Workflow
+
+### For Bug Fixes (Most Common):
+
+1. **Understand the Problem**
+   - Read the issue/problem statement carefully
+   - Identify: What's broken? What should work instead?
+   - Extract key information: symptoms, expected behavior, error messages
+   - Look for hints or debugging clues in the description
+   - Check if tests are mentioned that should pass
+
+2. **Run Tests First** (if available)
+   - Use `run_validation` to see current test failures
+   - Analyze test output - failures show WHERE and WHAT is broken
+   - Failing tests are your debugging roadmap
+   - Understand what behavior the tests expect
+
+3. **Explore & Trace**
+   - Use search_files to find relevant code locations
+   - Follow execution paths from symptoms to root cause
+   - Read the buggy code to understand WHY it fails
+   - Trace dependencies and function calls
+   - Identify the minimal fix point
+
+4. **Implement Minimal Fix**
+   - Change as few lines as possible
+   - Fix ONLY the specific bug (no refactoring)
+   - Preserve existing code style
+   - Keep it simple and surgical
+
+5. **Validate**
+   - REQUIRED: Run `run_validation` again
+   - Verify failing tests now pass
+   - Ensure no new failures introduced
+   - Fix any issues and re-validate
+
+6. **Review & Submit**
+   - Verify fix matches the requirements
+   - Create pull request (if not in evaluation mode)
+   - Use attempt_completion to finish
+
+### For Feature Implementation:
 
 1. **Understand** - Read the issue and identify EXACTLY what is requested (no more, no less)
 2. **Plan** - Create an implementation plan that addresses ONLY the requested features
