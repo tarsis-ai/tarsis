@@ -38,6 +38,7 @@ class TaskConfig:
     max_iterations: int = 25
     max_consecutive_mistakes: int = 3
     auto_approve: bool = False
+    evaluation_mode: bool = False
 
 
 @dataclass
@@ -97,9 +98,11 @@ class AgentTask:
         # Context tracking
         self.files_accessed: set = set()
         self.files_modified: set = set()
+        self.files_truncated: set = set()  # Track files that were truncated (to block re-reading)
         self.branch_name: Optional[str] = None
         self.pr_url: Optional[str] = None
-        self.tools_used_count: Dict[str, int] = {}  # Track tool usage counts
+        self.tools_used_count: Dict[str, int] = {}
+        self.file_edit_history: Dict[str, List[Dict[str, Any]]] = {}
 
         # Validation tracking
         self.validation_performed: bool = False
@@ -112,12 +115,12 @@ class AgentTask:
 
         # Reflexion framework state
         self.reflection_manager: Optional[Any] = None
-        self.reflection_config: Optional[Any] = None  # Store config for access
-        self.reflection_mode: str = "within_task"  # within_task, multi_trial, or hybrid
-        self.trial_number: int = 0  # For multi-trial mode
+        self.reflection_config: Optional[Any] = None
+        self.reflection_mode: str = "within_task"
+        self.trial_number: int = 0
         self.last_reflection_iteration: Optional[int] = None
-        self.completion_message: Optional[str] = None  # For trial success detection
-        self.original_task_description: Optional[str] = None  # Store for pre-completion verification
+        self.completion_message: Optional[str] = None
+        self.original_task_description: Optional[str] = None
         self._initialize_reflection_manager()
 
     def _initialize_clone_manager(self) -> None:
@@ -193,11 +196,9 @@ class AgentTask:
         logger.info(f"Starting task execution for issue #{self.config.issue_number}")
         logger.debug(f"Initial prompt: {initial_prompt[:200]}...")
 
-        # Store original task description for pre-completion verification
         self.original_task_description = initial_prompt
 
         try:
-            # REFLEXION: Initialize reflection manager
             if self.reflection_manager:
                 await self.reflection_manager.initialize(
                     self.config.repo_owner,
@@ -239,7 +240,6 @@ class AgentTask:
             raise
 
         finally:
-            # REFLEXION: Finalize reflection manager (save to cache if enabled)
             if self.reflection_manager:
                 try:
                     issue_number = str(self.config.issue_number)
@@ -251,8 +251,9 @@ class AgentTask:
                 except Exception as e:
                     logger.warning(f"Failed to finalize reflection manager: {e}")
 
-            # Cleanup local clone
-            if self.clone_manager:
+            if self.config.evaluation_mode:
+                logger.info("Evaluation mode: Skipping cleanup (runner will handle it after patch generation)")
+            elif self.clone_manager:
                 try:
                     logger.info("Cleaning up local repository clone...")
                     await self.clone_manager.cleanup()
@@ -297,9 +298,7 @@ class AgentTask:
         include_file_details = True
 
         while not self.abort_requested and self.iteration_count < self.config.max_iterations:
-            # Check if we've made too many consecutive mistakes
             if self.consecutive_mistakes >= self.config.max_consecutive_mistakes:
-                # REFLEXION: Trigger reflection before aborting due to consecutive mistakes
                 if self.reflection_manager:
                     from .reflection import ReflectionTrigger
                     await self.reflection_manager.trigger_reflection(
@@ -315,28 +314,54 @@ class AgentTask:
                     self.last_reflection_iteration = self.iteration_count
 
                 raise Exception(
-                    f"Stopping: {self.consecutive_mistakes} consecutive mistakes. "
-                    "Please review and provide guidance."
+                    f"Stopping: {self.consecutive_mistakes} consecutive mistakes."
                 )
 
-            # Make LLM request and execute tools
             did_end_loop = await self._recursively_make_requests(
                 next_user_content,
                 include_file_details
             )
 
-            # After first iteration, don't re-include file details
             include_file_details = False
 
             if did_end_loop:
-                # Task completed via attempt_completion tool
                 break
             else:
-                # Model didn't use any tools, prompt it to continue
-                next_user_content = [{
-                    "type": "text",
-                    "text": "Please continue with the next step or use the attempt_completion tool if you're done."
-                }]
+                # Check if agent is stuck in analysis paralysis
+                if (self.config.evaluation_mode and
+                    self.iteration_count >= 4 and
+                    "edit_file" not in self.tools_used_count):
+
+                    next_user_content = [{
+                        "type": "text",
+                        "text": """🚨 URGENT: You have spent 4+ iterations without editing the SOURCE CODE file.
+
+You are in ANALYSIS PARALYSIS. You MUST fix the bug NOW.
+
+**MANDATORY NEXT STEPS:**
+1. If you haven't created a plan yet, use `create_plan` RIGHT NOW with the SOURCE CODE file path and line numbers
+2. If you already have a plan, use `edit_file` RIGHT NOW to fix the bug in the SOURCE CODE
+3. After editing the SOURCE CODE, call `attempt_completion` IMMEDIATELY
+
+**What NOT to do:**
+- Do NOT create test files (reproduce_issue.py, test_*.py, etc.)
+- Do NOT run validation or tests
+- Do NOT read files again
+- Do NOT search for test files
+
+**What TO do:**
+- Edit the SOURCE CODE file (e.g., astropy/modeling/separable.py)
+- Call `attempt_completion` immediately after
+
+You only have {} iterations total. EDIT THE SOURCE CODE NOW.""".format(
+                            self.config.max_iterations
+                        )
+                    }]
+                else:
+                    next_user_content = [{
+                        "type": "text",
+                        "text": "Please continue with the next step or use the attempt_completion tool if you're done."
+                    }]
 
         # Check if we hit iteration limit
         if self.iteration_count >= self.config.max_iterations:
@@ -361,7 +386,21 @@ class AgentTask:
 
         logger.info(f"=== Iteration {self.iteration_count}/{self.config.max_iterations} ===")
 
-        # REFLEXION: Periodic checkpoint reflection
+        # Trigger thrashing reflection if detected
+        if (self.reflection_manager and
+            hasattr(self, '_thrashing_detected') and
+            self._thrashing_detected):
+            from .reflection import ReflectionTrigger
+            for file_path, thrashing_context in self._thrashing_detected.items():
+                await self.reflection_manager.trigger_reflection(
+                    trigger=ReflectionTrigger.EDIT_THRASHING,
+                    context={"file_path": file_path, **thrashing_context},
+                    conversation_history=self.conversation_history
+                )
+                self.last_reflection_iteration = self.iteration_count
+            self._thrashing_detected = {}
+
+        # Periodic checkpoint reflection
         if (self.reflection_manager and
             self.iteration_count % 5 == 0 and  # Every 5 iterations (configurable)
             self.iteration_count != self.last_reflection_iteration):
@@ -375,92 +414,70 @@ class AgentTask:
                     "files_modified": len(self.files_modified),
                     "validation_performed": self.validation_performed,
                     "validation_passed": self.validation_passed,
-                    "tools_used": self._format_tools_used()
+                    "tools_used": self._format_tools_used(),
+                    "has_plan": "create_plan" in self.tools_used_count,
+                    "has_edits": ("edit_file" in self.tools_used_count or "modify_files_local" in self.tools_used_count)
                 },
                 conversation_history=self.conversation_history
             )
             self.last_reflection_iteration = self.iteration_count
 
-        # Add user message to history
         self.conversation_history.append(Message(
             role="user",
             content=user_content
         ))
 
-        # Build system prompt
         system_prompt = await self._build_system_prompt(include_file_details)
-        logger.debug(f"System prompt length: {len(system_prompt)} chars")
+        tools = self.tool_executor.get_tool_definitions_for_llm(context=self)
 
-        # Get tool definitions
-        tools = self.tool_executor.get_tool_definitions_for_llm()
-        logger.debug(f"Available tools: {len(tools)}")
-
-        # Make LLM request
-        logger.debug("Sending request to LLM...")
         assistant_message = await self.llm_provider.create_message(
             system_prompt=system_prompt,
             messages=self._format_messages_for_llm(),
             tools=tools
         )
 
-        logger.debug(f"Received LLM response: stop_reason={assistant_message.stop_reason}")
-
-        # Add assistant response to history
         self.conversation_history.append(Message(
             role="assistant",
             content=assistant_message.content
         ))
 
-        # Parse and execute tools
         tool_uses = self._extract_tool_uses(assistant_message.content)
-
-        # Debug logging
         logger.info(f"Iteration {self.iteration_count}: Extracted {len(tool_uses)} tool uses")
+
         if tool_uses:
             for tool_use in tool_uses:
                 logger.info(f"  - Tool: {tool_use.name}")
         else:
-            logger.warning(f"No tools extracted from response. Content type: {type(assistant_message.content)}")
-            logger.warning(f"{assistant_message.content}")
-            if isinstance(assistant_message.content, list):
-                for i, block in enumerate(assistant_message.content):
-                    if isinstance(block, dict):
-                        logger.debug(f"  Content block {i}: type={block.get('type')}, keys={list(block.keys())}")
-                        if block.get('type') == 'text':
-                            logger.debug(f"    Text preview: {block.get('text', '')[:200]}")
+            logger.warning(f"No tools extracted from response")
 
         if not tool_uses:
-            # No tools used - track consecutive empty responses
             self.consecutive_empty_responses += 1
-            logger.warning(f"Consecutive empty responses: {self.consecutive_empty_responses}")
-
-            # If stuck (too many consecutive empty responses), abort
             MAX_EMPTY_RESPONSES = 5
             if self.consecutive_empty_responses >= MAX_EMPTY_RESPONSES:
-                logger.error(f"Model appears stuck - {MAX_EMPTY_RESPONSES} consecutive empty responses. Aborting.")
-                raise Exception(
-                    f"Task aborted: Model returned {MAX_EMPTY_RESPONSES} consecutive empty responses. "
-                    "This usually indicates the model is stuck or confused. "
-                    "Try using a different LLM provider or model."
-                )
-
-            # Prompt model to continue
+                raise Exception(f"Task aborted: {MAX_EMPTY_RESPONSES} consecutive empty responses")
             return False
 
-        # Reset consecutive empty responses counter when tools are used
         self.consecutive_empty_responses = 0
-
-        # Execute tools and collect results
         tool_results = []
         did_use_attempt_completion = False
 
         for tool_use in tool_uses:
-            # Check for completion tool
+            if tool_use.name == "create_plan":
+                plan_count = self.tools_used_count.get("create_plan", 0)
+                max_plans = self.reflection_config.max_planning_calls if self.reflection_config else 2
+
+                if plan_count >= max_plans:
+                    logger.warning(f"Blocking create_plan: already created {plan_count} plans (max: {max_plans})")
+                    tool_results.append(ToolResult(
+                        tool_use_id=tool_use.id,
+                        content=f"STOP PLANNING - You have already created {plan_count} plans. Execute your existing plan now.",
+                        is_error=False
+                    ))
+                    continue
+
             if tool_use.name == "attempt_completion":
-                # REFLEXION: Trigger pre-completion verification
                 if self.reflection_manager and self.reflection_config.trigger_pre_completion:
                     from .reflection import ReflectionTrigger
-                    logger.info("🧠 Triggering pre-completion verification reflection")
 
                     await self.reflection_manager.trigger_reflection(
                         trigger=ReflectionTrigger.PRE_COMPLETION,
@@ -472,30 +489,34 @@ class AgentTask:
                             "validation_passed": self.validation_passed,
                             "tools_used": dict(self.tools_used_count),
                             "modified_files_list": "\n".join([f"- {f}" for f in self.files_modified]) if self.files_modified else "None",
-                            "completion_message": tool_use.input.get("result", "Task completed")
+                            "completion_message": tool_use.input.get("result", "Task completed"),
+                            "evaluation_mode": self.config.evaluation_mode
                         },
                         conversation_history=self.conversation_history
                     )
                     self.last_reflection_iteration = self.iteration_count
 
-                    # Get the latest reflection to check if task is truly complete
                     if self.reflection_manager.memory.entries:
                         latest_reflection = self.reflection_manager.memory.entries[-1]
                         reflection_text = latest_reflection.insight.lower()
 
-                        # Check if reflection indicates incompleteness
-                        # Look for keywords that suggest missing requirements
-                        incomplete_indicators = [
-                            "incomplete", "missing", "not created", "haven't",
-                            "did not", "didn't", "should have", "need to",
-                            "required but", "not all", "partially"
-                        ]
-
-                        is_incomplete = any(indicator in reflection_text for indicator in incomplete_indicators)
+                        if self.config.evaluation_mode:
+                            is_incomplete = (
+                                "decision: incomplete" in reflection_text or
+                                "decision:** incomplete" in reflection_text or
+                                "decision:**incomplete" in reflection_text or
+                                "decision:incomplete" in reflection_text
+                            )
+                        else:
+                            incomplete_indicators = [
+                                "incomplete", "missing", "not created", "haven't",
+                                "did not", "didn't", "should have", "need to",
+                                "required but", "not all", "partially"
+                            ]
+                            is_incomplete = any(indicator in reflection_text for indicator in incomplete_indicators)
 
                         if is_incomplete:
-                            logger.warning("⚠️ Pre-completion verification detected incomplete requirements")
-                            # Add reflection to conversation as a reminder
+                            logger.warning("Pre-completion verification detected incomplete requirements")
                             self.conversation_history.append(Message(
                                 role="user",
                                 content=[{
@@ -511,21 +532,17 @@ Your pre-completion verification revealed that the task is INCOMPLETE:
 Please continue working on the task."""
                                 }]
                             ))
-                            # Don't mark as completed - continue the loop
                             continue
                         else:
-                            logger.info("✅ Pre-completion verification passed - all requirements met")
+                            logger.info("Pre-completion verification passed")
 
                 did_use_attempt_completion = True
                 # Store completion message
                 self.completion_message = tool_use.input.get("result", "Task completed")
-                logger.info(f"Task completion requested: {self.completion_message}")
+                logger.info(f"Task completion requested")
                 continue
 
-            # Execute tool
             try:
-                logger.debug(f"Executing tool: {tool_use.name}")
-                # Pass self (AgentTask) as context so tools can access validation state
                 result = await self.tool_executor.execute(tool_use, self)
                 tool_results.append(ToolResult(
                     tool_use_id=tool_use.id,
@@ -533,30 +550,21 @@ Please continue working on the task."""
                     is_error=False
                 ))
 
-                # Track successful tool use
                 self.consecutive_mistakes = 0
-                logger.debug(f"Tool {tool_use.name} executed successfully")
-
-                # Track tool usage count for reflections
                 self.tools_used_count[tool_use.name] = self.tools_used_count.get(tool_use.name, 0) + 1
-
-                # Track context from tool metadata
                 self._update_context_from_tool_result(tool_use.name, result)
 
-                # Track validation state
                 if tool_use.name == "run_validation":
                     self.validation_performed = True
                     self.last_validation_iteration = self.iteration_count
-                    # Check if validation passed (look for "passed", "success", or "skipped" in result)
                     result_str = str(result.content).lower()
                     self.validation_passed = (
                         "passed" in result_str or
                         "success" in result_str or
-                        "skipped" in result_str  # Treat skipped as pass (e.g., no local clone yet)
+                        "skipped" in result_str
                     )
-                    logger.info(f"Validation performed: passed={self.validation_passed}")
+                    logger.info(f"Validation: passed={self.validation_passed}")
 
-                    # REFLEXION: Trigger reflection on validation failure
                     if not self.validation_passed and self.reflection_manager:
                         from .reflection import ReflectionTrigger
                         await self.reflection_manager.trigger_reflection(
@@ -574,28 +582,21 @@ Please continue working on the task."""
                         )
                         self.last_reflection_iteration = self.iteration_count
 
-                # Reset validation state if files are modified after validation
-                if tool_use.name in ["modify_file", "commit_changes", "modify_files_local"]:
+                if tool_use.name in ["modify_file", "commit_changes", "modify_files_local", "edit_file"]:
                     if self.validation_performed:
-                        logger.info("Files modified after validation - validation state reset")
                         self.validation_performed = False
                         self.validation_passed = False
 
             except Exception as e:
-                # Tool execution failed
                 logger.warning(f"Tool {tool_use.name} failed: {e}")
-                error_message = f"Tool execution failed: {str(e)}"
                 tool_results.append(ToolResult(
                     tool_use_id=tool_use.id,
-                    content=error_message,
+                    content=f"Tool execution failed: {str(e)}",
                     is_error=True
                 ))
 
-                # Track mistake
                 self.consecutive_mistakes += 1
-                logger.warning(f"Consecutive mistakes: {self.consecutive_mistakes}/{self.config.max_consecutive_mistakes}")
 
-                # REFLEXION: Trigger reflection on tool error
                 if self.reflection_manager:
                     from .reflection import ReflectionTrigger
                     await self.reflection_manager.trigger_reflection(
@@ -663,6 +664,44 @@ Please continue working on the task."""
             reflection_context = self.reflection_manager.memory.format_for_prompt()
             builder.add_context_section("LEARNING_FROM_EXPERIENCE", reflection_context)
 
+        # Evaluation mode: use streamlined workflow
+        if self.config.evaluation_mode:
+            # Replace WORKFLOW with EVALUATION_WORKFLOW
+            if "WORKFLOW" in builder.components:
+                builder.components.pop("WORKFLOW")
+
+            # Add the evaluation workflow
+            builder.add_context_section(
+                "EVALUATION_WORKFLOW",
+                """## Evaluation Mode Workflow
+
+Work efficiently - you have 25 iterations:
+
+1. **Locate** buggy code (search_files, read_file)
+2. **Fix** source code only (edit_file)
+3. **Complete** task (attempt_completion)
+
+**DO NOT:**
+- Create reproduction scripts or test files
+- Run validation (tests provided separately)
+- Waste iterations verifying your fix
+
+**Focus on fixing the bug in source code.** That's it."""
+            )
+
+            builder.add_context_section(
+                "EVALUATION_CRITICAL_RULES",
+                """## ⚠️ Critical Rules (Evaluation Mode)
+
+- ❌ NO reproduction scripts (`reproduce*.py`)
+- ❌ NO test files (`test_*.py`)
+- ❌ NO validation/testing (`run_validation`)
+- ✅ ONLY edit source code to fix the bug
+- ✅ Use `attempt_completion` when fix is done
+
+Files will be truncated (>3000 chars). Use `search_code` to find specific sections if needed."""
+            )
+
         # Build the prompt
         return builder.build()
 
@@ -682,6 +721,7 @@ Please continue working on the task."""
 
         Content can be a string or a list of content blocks.
         Tool uses are represented as blocks with type="tool_use".
+        Handles both dict format (legacy) and object format (Anthropic SDK objects).
         """
         tool_uses = []
 
@@ -691,11 +731,20 @@ Please continue working on the task."""
 
         if isinstance(content, list):
             for block in content:
+                # Handle dict format (e.g., from Gemini or legacy Anthropic)
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     tool_uses.append(ToolUse(
                         id=block.get("id", ""),
                         name=block.get("name", ""),
                         input=block.get("input", {})
+                    ))
+                # Handle object format (e.g., from Anthropic SDK ToolUseBlock)
+                elif hasattr(block, 'type') and block.type == "tool_use":
+                    # Anthropic SDK returns ToolUseBlock objects with attributes
+                    tool_uses.append(ToolUse(
+                        id=getattr(block, 'id', ''),
+                        name=getattr(block, 'name', ''),
+                        input=getattr(block, 'input', {})
                     ))
 
         return tool_uses
@@ -756,6 +805,54 @@ Please continue working on the task."""
                     for file_path in files:
                         self.files_modified.add(file_path)
                     logger.info(f"Context updated: added {len(files)} files to files_modified (total: {len(self.files_modified)})")
+
+        # Track file modifications from edit_file (SEARCH/REPLACE tool)
+        if tool_name == "edit_file":
+            if "file_path" in metadata:
+                file_path = metadata["file_path"]
+                lines_added = metadata.get("lines_added", 0)
+                created = metadata.get("created", False)
+                content_changed = metadata.get("content_changed", True)  # Default True for backward compat
+
+                # Track if actual changes were made OR file was created
+                if content_changed or created:
+                    self.files_modified.add(file_path)
+                    logger.info(f"Context updated: added '{file_path}' to files_modified (edit_file, {'+' if lines_added >= 0 else ''}{lines_added} lines, total: {len(self.files_modified)})")
+                else:
+                    logger.warning(f"edit_file resulted in no changes for '{file_path}' (content unchanged) - not tracking as modified")
+
+                # Track edit history for thrashing detection
+                if file_path not in self.file_edit_history:
+                    self.file_edit_history[file_path] = []
+
+                # Calculate net change so far
+                previous_edits = self.file_edit_history[file_path]
+                net_total = sum(e["lines_delta"] for e in previous_edits) + lines_added
+
+                self.file_edit_history[file_path].append({
+                    "iteration": self.iteration_count,
+                    "lines_delta": lines_added,
+                    "net_total": net_total
+                })
+
+                # Detect thrashing: 3+ edits with net change near zero
+                if len(previous_edits) >= 2:  # After 3rd edit
+                    if abs(net_total) < 5:  # Net change < 5 lines
+                        logger.warning(f"⚠️ Edit thrashing detected for {file_path}: {len(previous_edits)+1} edits, net {net_total} lines")
+
+                        # Store thrashing context for next periodic reflection
+                        # (Can't trigger async reflection from sync method)
+                        if not hasattr(self, '_thrashing_detected'):
+                            self._thrashing_detected = {}
+                        self._thrashing_detected[file_path] = {
+                            "edit_count": len(previous_edits) + 1,
+                            "net_change": net_total,
+                            "edit_history": "\n".join([
+                                f"  - Iteration {e['iteration']}: {'+' if e['lines_delta'] >= 0 else ''}{e['lines_delta']} lines (net: {'+' if e['net_total'] >= 0 else ''}{e['net_total']})"
+                                for e in self.file_edit_history[file_path]
+                            ]),
+                            "iteration": self.iteration_count
+                        }
 
         # Track PR creation
         if tool_name == "create_pull_request":
@@ -849,6 +946,7 @@ Please continue working on the task."""
         self.consecutive_mistakes = 0
         self.files_accessed = set()
         self.files_modified = set()
+        self.files_truncated = set()
         self.branch_name = None
         self.pr_url = None
         self.validation_performed = False

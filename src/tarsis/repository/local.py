@@ -50,6 +50,8 @@ class CloneManager:
         token: str,
         task_id: Optional[str] = None,
         workspace_dir: Optional[str] = None,
+        evaluation_mode: bool = False,
+        source_repo_path: Optional[str] = None,
     ):
         """
         Initialize clone manager for a repository.
@@ -60,6 +62,8 @@ class CloneManager:
             token: GitHub personal access token
             task_id: Unique task identifier (for workspace isolation)
             workspace_dir: Custom workspace directory (overrides env/default)
+            evaluation_mode: If True, skip checkout/pull operations (for SWE-bench evaluation)
+            source_repo_path: Optional path to pre-cloned repository to copy from (bypasses GitHub)
         """
         if git is None:
             raise ImportError(
@@ -71,6 +75,8 @@ class CloneManager:
         self.name = name
         self.token = token
         self.task_id = task_id or "default"
+        self.evaluation_mode = evaluation_mode
+        self.source_repo_path = Path(source_repo_path) if source_repo_path else None
 
         # Determine workspace directory
         if workspace_dir:
@@ -91,7 +97,7 @@ class CloneManager:
 
         logger.info(
             f"Initialized CloneManager for {owner}/{name} "
-            f"(workspace: {self._workspace})"
+            f"(workspace: {self._workspace}, source: {source_repo_path or 'GitHub'})"
         )
 
     @property
@@ -156,6 +162,11 @@ class CloneManager:
         """
         # If already cloned, pull latest changes before returning
         if self.is_cloned():
+            # Skip checkout/pull to preserve base_commit state
+            if self.evaluation_mode:
+                logger.debug(f"Evaluation mode: Skipping checkout/pull (staying on base_commit)")
+                return str(self._clone_path)
+
             if branch and branch != self._current_branch:
                 logger.info(f"Checking out branch: {branch}")
                 await self.checkout_branch(branch)
@@ -169,7 +180,22 @@ class CloneManager:
 
             return str(self._clone_path)
 
-        # Perform clone with retry logic
+        # Try copying from source repository first (if available)
+        if self.source_repo_path:
+            try:
+                logger.info(f"Copying from source repository: {self.source_repo_path}")
+                path = await self._copy_from_source()
+                logger.info(f"Successfully copied to: {path}")
+                return path
+            except Exception as e:
+                logger.warning(f"Failed to copy from source: {e}. Falling back to GitHub clone.")
+                # Cleanup failed copy attempt
+                if self._clone_path and self._clone_path.exists():
+                    shutil.rmtree(self._clone_path, ignore_errors=True)
+                self._clone_path = None
+                self._repo = None
+
+        # Perform clone from GitHub with retry logic
         last_error = None
         for attempt in range(1, max_retries + 1):
             try:
@@ -203,6 +229,61 @@ class CloneManager:
             f"Failed to clone {self.repo_url_display} after {max_retries} attempts. "
             f"Last error: {last_error}"
         )
+
+    async def _copy_from_source(self) -> str:
+        """
+        Copy repository from a pre-existing source clone.
+
+        This bypasses GitHub entirely and is much faster for evaluation.
+        Useful for SWE-bench where you can pre-clone all repos once.
+
+        Returns:
+            Path to copied repository
+
+        Raises:
+            CloneError: If source doesn't exist or copy fails
+        """
+        if not self.source_repo_path:
+            raise CloneError("No source_repo_path configured")
+
+        if not self.source_repo_path.exists():
+            raise CloneError(f"Source repository not found: {self.source_repo_path}")
+
+        if not (self.source_repo_path / ".git").exists():
+            raise CloneError(f"Source path is not a git repository: {self.source_repo_path}")
+
+        # Ensure workspace exists
+        self._workspace.mkdir(parents=True, exist_ok=True)
+
+        # Set clone path
+        self._clone_path = self._workspace / self.name
+
+        # Clean up any existing directory from previous interrupted runs
+        # This handles the case where execution was interrupted and temp dir wasn't cleaned up
+        if self._clone_path.exists():
+            logger.info(f"Removing existing directory from previous run: {self._clone_path}")
+            await asyncio.to_thread(shutil.rmtree, self._clone_path, ignore_errors=True)
+
+        # Copy entire repository directory
+        logger.debug(f"Copying {self.source_repo_path} → {self._clone_path}")
+
+        # Use shutil.copytree to copy the entire directory tree
+        # This is faster than git clone and preserves all git history
+        await asyncio.to_thread(
+            shutil.copytree,
+            self.source_repo_path,
+            self._clone_path,
+            symlinks=True,
+            dirs_exist_ok=False
+        )
+
+        # Initialize Repo object
+        self._repo = Repo(str(self._clone_path))
+        self._current_branch = self._repo.active_branch.name
+
+        logger.info(f"Copied repository from {self.source_repo_path} (branch: {self._current_branch})")
+
+        return str(self._clone_path)
 
     async def _clone_repository(
         self,

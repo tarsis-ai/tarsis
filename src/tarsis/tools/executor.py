@@ -72,21 +72,129 @@ class ToolExecutor:
 
         return definitions
 
-    def get_tool_definitions_for_llm(self, categories: Optional[List[ToolCategory]] = None) -> List[Dict[str, Any]]:
+    def get_tool_definitions_for_llm(
+        self,
+        categories: Optional[List[ToolCategory]] = None,
+        context: Any = None
+    ) -> List[Dict[str, Any]]:
         """
         Get tool definitions formatted for LLM API (Anthropic format).
 
-        Returns list of tool objects with name, description, and input_schema.
+        Args:
+            categories: Optional filter by categories
+            context: Task context (used to check evaluation mode)
+
+        Returns:
+            List of tool objects with name, description, and input_schema.
         """
         definitions = self.get_tool_definitions(categories)
-        return [
-            {
+
+        # Evaluation mode: filter out GitHub API tools
+        if context and hasattr(context, 'config') and context.config.evaluation_mode:
+            filtered_definitions = []
+            excluded_tool_names = ["discover_relevant_files"]
+
+            for tool in definitions:
+                handler = self._handlers.get(tool.name)
+                if handler:
+                    if tool.name == "read_issue":
+                        filtered_definitions.append(tool)
+                    elif handler.category == ToolCategory.GITHUB:
+                        logger.debug(f"Evaluation mode: Excluding GitHub tool '{tool.name}'")
+                        continue
+                    elif tool.name in excluded_tool_names:
+                        logger.debug(f"Evaluation mode: Excluding tool '{tool.name}'")
+                        continue
+                    else:
+                        filtered_definitions.append(tool)
+
+            logger.info(f"Evaluation mode: Offering {len(filtered_definitions)} tools")
+            definitions = filtered_definitions
+
+        # Gemini: reduce tool count for better function calling
+        if context and hasattr(context, 'llm_provider'):
+            provider = context.llm_provider
+            if hasattr(provider, 'model_id') and provider.model_id and 'gemini' in provider.model_id.lower():
+                evaluation_mode = (context and hasattr(context, 'config') and context.config.evaluation_mode)
+
+                if evaluation_mode:
+                    essential_tools = {
+                        "read_file", "edit_file", "search_files", "search_code",
+                        "grep_pattern", "create_plan", "attempt_completion"
+                    }
+                else:
+                    essential_tools = {
+                        "read_file", "edit_file", "search_files", "search_code",
+                        "grep_pattern", "run_validation", "create_plan", "attempt_completion"
+                    }
+
+                gemini_filtered = [tool for tool in definitions if tool.name in essential_tools]
+                excluded_count = len(definitions) - len(gemini_filtered)
+
+                if excluded_count > 0:
+                    logger.info(f"Gemini: Offering {len(gemini_filtered)} essential tools")
+                    definitions = gemini_filtered
+
+        # Format tools for LLM
+        formatted_tools = []
+        for tool in definitions:
+            tool_dict = {
                 "name": tool.name,
                 "description": tool.description,
                 "input_schema": tool.input_schema
             }
-            for tool in definitions
-        ]
+
+            evaluation_mode = (context and hasattr(context, 'config') and context.config.evaluation_mode)
+
+            if tool.name == "attempt_completion" and evaluation_mode:
+                tool_dict["description"] = """Use this tool when you believe you have successfully completed the task.
+
+This will:
+1. End the agent loop
+2. Return control to the evaluation harness
+3. Provide a summary of what was accomplished
+
+🚨 EVALUATION MODE - Use this when:
+- The bug fix has been implemented in the source code
+- Validation has passed (run_validation returned success)
+- You are confident the implementation addresses the issue
+
+DO NOT wait for:
+- Pull request creation (not applicable in evaluation mode)
+- Git commits (handled automatically by evaluation harness)
+- Additional tests beyond what was requested in the problem statement
+
+If you're unsure or blocked, continue working on the fix."""
+
+            elif tool.name == "run_validation" and evaluation_mode:
+                tool_dict["description"] = """Run validation on your code changes to verify the bug fix works.
+
+🚨 EVALUATION MODE - Simplified validation:
+- Tests are NOT required (unless explicitly requested in the problem statement)
+- Validation passes if the fix doesn't break existing functionality
+- Use this to confirm your changes work correctly
+
+**How to use in evaluation mode:**
+Call without parameters - it will automatically handle missing tests gracefully:
+```
+run_validation()
+```
+
+**What it does:**
+1. Runs existing tests if available
+2. If no tests: performs syntax checking and static analysis
+3. Returns success if no errors are found
+
+**When to use:**
+- After implementing the bug fix
+- Before calling attempt_completion
+- To verify your changes don't introduce new errors
+
+The validation will pass even without formal tests - we just need to ensure the code is syntactically correct and the fix is implemented."""
+
+            formatted_tools.append(tool_dict)
+
+        return formatted_tools
 
     async def execute(self, tool_use: Any, context: Any) -> ToolResponse:
         """
@@ -117,6 +225,17 @@ class ToolExecutor:
                 f"Unknown tool: {tool_name}. Available tools: {list(self._handlers.keys())}"
             )
 
+        available_tools = self.get_tool_definitions_for_llm(context=context)
+        available_tool_names = {tool["name"] for tool in available_tools}
+
+        if tool_name not in available_tool_names:
+            logger.warning(f"Tool '{tool_name}' not available in current context")
+            from .base import ToolResponse
+            return ToolResponse(
+                content=f"Error: Tool '{tool_name}' is not available in the current context (evaluation mode). Available tools: {', '.join(sorted(available_tool_names))}",
+                metadata={"error": True, "tool_name": tool_name, "context": "evaluation_mode_restriction"}
+            )
+
         # Validate input
         try:
             handler.validate_input(tool_input)
@@ -128,21 +247,16 @@ class ToolExecutor:
         try:
             result = await handler.execute(tool_input, context)
 
-            # Log result summary
             if result.metadata and result.metadata.get("error"):
                 logger.warning(f"Tool {tool_name} completed with error: {result.content}")
             else:
-                # Log success with truncated content for readability
-                content_str = str(result.content)
-                content_preview = content_str[:200] + "..." if len(content_str) > 200 else content_str
-                logger.debug(f"Tool {tool_name} completed successfully. Result preview: {content_preview}")
+                content_preview = str(result.content)[:200]
+                logger.debug(f"Tool {tool_name} completed. Preview: {content_preview}")
 
             return result
         except Exception as e:
-            # Log detailed error
             logger.error(f"Tool {tool_name} execution failed: {e}", exc_info=True)
-            error_msg = f"Tool '{tool_name}' execution failed: {str(e)}"
-            raise Exception(error_msg) from e
+            raise Exception(f"Tool '{tool_name}' execution failed: {str(e)}") from e
 
     def has_tool(self, tool_name: str) -> bool:
         """Check if a tool is registered"""

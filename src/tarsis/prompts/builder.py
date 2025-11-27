@@ -241,6 +241,27 @@ Never create a PR without validation - broken code wastes reviewer time and dela
             required=True
         ))
 
+        # Evaluation mode workflow (more concise)
+        self.register(PromptComponent(
+            name="EVALUATION_WORKFLOW",
+            content="""## Evaluation Mode Workflow (Streamlined)
+
+You are in EVALUATION MODE. Work efficiently:
+
+1. **Locate** - Find buggy code (search_files, search_code, read_file)
+2. **Fix** - Edit source code to fix bug (edit_file)
+3. **Complete** - Signal done (attempt_completion)
+
+**DO NOT:**
+- ❌ Create reproduction scripts (tests provided separately)
+- ❌ Run validation (evaluation handles testing)
+- ❌ Create test files
+- ❌ Spend iterations verifying - trust your fix
+
+**FOCUS:** Find and fix the bug in source code. That's it.""",
+            required=False
+        ))
+
     def register(self, component: PromptComponent):
         """Register a prompt component"""
         self.components[component.name] = component

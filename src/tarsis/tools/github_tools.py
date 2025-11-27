@@ -35,10 +35,24 @@ logger = logging.getLogger(__name__)
 _github_client: Optional[GitHubClient] = None
 
 
-def _get_github_client() -> GitHubClient:
-    """Get or create the GitHub client instance."""
+def _get_github_client(context: Any = None) -> GitHubClient:
+    """
+    Get or create the GitHub client instance.
+
+    In evaluation mode, uses repository info from context instead of environment variables.
+    """
     global _github_client
 
+    # In evaluation mode, create a new client for the evaluation repository
+    if context and hasattr(context, 'config') and context.config.evaluation_mode:
+        config = GitHubConfig(
+            token=os.getenv("GITHUB_TOKEN", ""),
+            repo_owner=context.config.repo_owner,
+            repo_name=context.config.repo_name
+        )
+        return GitHubClient(config)
+
+    # Normal mode: use cached client with env vars
     if _github_client is None:
         config = GitHubConfig(
             token=os.getenv("GITHUB_TOKEN", ""),
@@ -80,7 +94,7 @@ class ReadIssueHandler(BaseToolHandler):
 
     async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Read issue details"""
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:
@@ -142,7 +156,7 @@ class CreateBranchHandler(BaseToolHandler):
 
     async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Create a new branch"""
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:
@@ -281,7 +295,7 @@ To proceed: Call this tool again after running validation."""
                 }
             )
 
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:
@@ -361,7 +375,7 @@ class PostCommentHandler(BaseToolHandler):
 
     async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Post a comment"""
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:
@@ -437,7 +451,7 @@ class ModifyFileHandler(BaseToolHandler):
 
     async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Modify a file and commit"""
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:
@@ -665,7 +679,7 @@ class CommitChangesHandler(BaseToolHandler):
 
     async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Commit multiple file changes (single or multi-commit mode)"""
-        github = _get_github_client()
+        github = _get_github_client(context)
         await github.connect()
 
         try:

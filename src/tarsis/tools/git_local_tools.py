@@ -674,13 +674,15 @@ Refactor a module by renaming files, updating imports, and deleting old code.
                         Exception(f"Failed to generate commit message: {e}")
                     )
 
-            # Validate commit message is present
             if not commit_message or commit_message.strip() == "":
-                return self._error_response(
-                    Exception(
-                        "commit_message is required. Either provide a message or set auto_generate_message=true."
+                if hasattr(context, 'config') and context.config.evaluation_mode:
+                    commit_message = "Apply code changes"
+                else:
+                    return self._error_response(
+                        Exception(
+                            "commit_message is required. Either provide a message or set auto_generate_message=true."
+                        )
                     )
-                )
 
             # 2. Validate clone manager
             if not hasattr(context, "clone_manager") or not context.clone_manager:
@@ -1120,6 +1122,15 @@ Create branch 'feature/new-api' from 'main' and push to remote.""",
             base_ref = input_data.get("base_ref")
             push_to_remote = input_data.get("push_to_remote", False)
             force = input_data.get("force", False)
+
+            if context and hasattr(context, 'config') and context.config.evaluation_mode:
+                if push_to_remote:
+                    logger.info("Evaluation mode: Ignoring push_to_remote")
+                push_to_remote = False
+
+                if base_ref:
+                    logger.warning(f"Evaluation mode: Ignoring base_ref='{base_ref}'")
+                    base_ref = None
 
             # Validate branch name
             if not branch_name or not branch_name.strip():

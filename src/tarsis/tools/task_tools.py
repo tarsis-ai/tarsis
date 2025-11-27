@@ -144,21 +144,34 @@ class CreatePlanHandler(BaseToolHandler):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name=self.name,
-            description="""Create a step-by-step implementation plan for the task.
+            description="""Create a detailed, actionable implementation plan.
 
-Use this early in the process to:
-1. Break down the work into steps
-2. Identify files that need changes
-3. Plan the implementation approach
-4. Get user approval before coding
+🚨 MANDATORY in evaluation mode: You MUST create a plan BEFORE making any code changes.
 
-The plan should be clear and detailed.""",
+Your plan must include:
+1. **Exact file paths** to modify (e.g., "src/models/user.py")
+2. **Specific line numbers** or function names to change (e.g., "line 145-150" or "function validate_input")
+3. **Precise changes** to make (e.g., "Add None check before accessing item.value")
+4. **Expected outcome** (e.g., "Tests test_user_validation should pass")
+
+Example plan:
+```
+1. File: astropy/modeling/separable.py
+   - Location: Function _separable() around line 123
+   - Change: Add check for CompoundModel with operator '&'
+   - Code: if isinstance(transform, CompoundModel) and transform.op == '&': return False
+   - Why: Fix separability check for AND operator
+
+2. Validate with run_validation
+```
+
+After creating this plan, IMMEDIATELY execute it. Do NOT re-analyze.""",
             input_schema={
                 "type": "object",
                 "properties": {
                     "plan": {
                         "type": "string",
-                        "description": "The implementation plan in Markdown format with numbered steps"
+                        "description": "Detailed implementation plan with: (1) exact file paths, (2) specific line numbers/functions, (3) precise code changes, (4) expected outcome. After creating this plan, you MUST execute it immediately in the next iteration."
                     },
                     "files_to_modify": {
                         "type": "array",

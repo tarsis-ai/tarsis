@@ -1,0 +1,21 @@
+{
+  "model_name": "tarsis",
+  "created_at": "2025-11-24T22:26:45.652582",
+  "predictions_written": 1,
+  "instances_success": 0,
+  "instances_failed": 0,
+  "instances_empty": 1,
+  "last_updated": "2025-11-24T22:29:27.538728",
+  "instances": {
+    "astropy__astropy-14995": {
+      "has_patch": false,
+      "patch_size": 0,
+      "timestamp": "2025-11-24T22:29:27.538753",
+      "instance_id": "astropy__astropy-14995",
+      "success": false,
+      "error": "Task aborted: Reached maximum iteration limit (25)",
+      "iterations": 0,
+      "duration_seconds": 161.88485860824585
+    }
+  }
+}

@@ -108,6 +108,23 @@ Use this tool to validate your changes and get feedback before submitting.""",
             ToolResponse with validation results
         """
         try:
+            if context and hasattr(context, 'config') and context.config.evaluation_mode:
+                return self._error_response(
+                    Exception(
+                        f"🚨 EVALUATION MODE: Do NOT run validation.\n\n"
+                        f"In evaluation mode, your ONLY job is to fix the bug in the source code.\n\n"
+                        f"❌ Do NOT:\n"
+                        f"  - Run validation or tests\n"
+                        f"  - Verify your fix works\n"
+                        f"  - Create test files\n\n"
+                        f"✅ DO:\n"
+                        f"  - Fix the bug in the source code\n"
+                        f"  - Call attempt_completion IMMEDIATELY after fixing the source code\n\n"
+                        f"Tests and validation are handled by the SWE-bench evaluation harness AFTER you complete.\n"
+                        f"Your job is ONLY to implement the bug fix."
+                    )
+                )
+
             # Extract parameters
             modified_files = input_data.get("modified_files", None)
             require_tests = input_data.get("require_tests", False)

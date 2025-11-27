@@ -22,11 +22,38 @@ from ..repository import (
 from ..github import GitHubClient, GitHubConfig
 import subprocess
 
+MAX_SEARCH_RESULTS = 300  # Maximum number of search results to return
+MAX_OUTPUT_BYTES = 256000  # 0.25MB - prevents context overflow with large search results
+GEMINI_OUTPUT_BYTES = 15000  # 15KB - Gemini-specific limit for better function calling performance
 
 # Global instances (DEPRECATED - kept for backward compatibility)
 _code_searcher: Optional[CodeSearcher] = None
 _symbol_finder: Optional[SymbolFinder] = None
 _repo_clone_path: Optional[str] = None
+
+
+def _get_search_output_limit(context: Any = None) -> int:
+    """
+    Get the appropriate search output size limit based on the LLM provider.
+
+    Gemini has a lower practical limit for function calling (~30-50K tokens total context),
+    so we use a smaller output limit to leave room for conversation history and tool definitions.
+
+    Args:
+        context: AgentTask context containing llm_provider
+
+    Returns:
+        Output size limit in bytes (15KB for Gemini, 256KB for others)
+    """
+    # Check if we're using Gemini provider
+    if context and hasattr(context, 'llm_provider'):
+        provider = context.llm_provider
+        # Check if it's a Gemini provider by looking at the model ID
+        if hasattr(provider, 'model_id') and provider.model_id and 'gemini' in provider.model_id.lower():
+            return GEMINI_OUTPUT_BYTES
+
+    # Default limit for other providers (Claude, GPT-4, Ollama, etc.)
+    return MAX_OUTPUT_BYTES
 
 
 def _get_or_clone_repository() -> str:
@@ -231,38 +258,102 @@ class SearchCodeHandler(BaseToolHandler):
                     metadata={"count": 0, "query": query}
                 )
 
-            # Format results
-            result_lines = [
-                f"Found {len(results)} matches for '{query}' (showing top {min(len(results), max_results)}):\n"
-            ]
+            # Limit total results
+            total_results = len(results)
+            results = results[:min(max_results, MAX_SEARCH_RESULTS)]
 
-            for i, result in enumerate(results, 1):
-                result_lines.append(f"\n{i}. {result.file_path}:{result.line_number}")
-                result_lines.append(f"   Relevance: {result.relevance_score:.2f}")
+            # Group results by file for better readability
+            from collections import defaultdict
+            grouped_results = defaultdict(list)
+            for result in results:
+                grouped_results[result.file_path].append(result)
 
-                # Show context before
-                if result.context_before:
-                    for ctx_line in result.context_before[-2:]:  # Last 2 lines
-                        result_lines.append(f"   | {ctx_line}")
+            # Build output with byte size tracking (provider-specific limits)
+            max_output_size = _get_search_output_limit(context)
+            output_parts = [f"Found {total_results} matches for '{query}'"]
+            if total_results > len(results):
+                output_parts[0] += f" (showing {len(results)})"
+            output_parts.append("\n")
 
-                # Show matched line with highlight
-                matched_line = result.line_content
-                result_lines.append(f"   > {matched_line}")
+            current_size = len("\n".join(output_parts).encode('utf-8'))
+            was_limit_reached = False
 
-                # Show context after
-                if result.context_after:
-                    for ctx_line in result.context_after[:2]:  # First 2 lines
-                        result_lines.append(f"   | {ctx_line}")
+            for file_path, file_results in grouped_results.items():
+                # File header with match count
+                match_count = len(file_results)
+                file_header = f"\n{file_path} ({match_count} match{'es' if match_count != 1 else ''})\n│----\n"
+                file_header_bytes = len(file_header.encode('utf-8'))
 
-            result_text = "\n".join(result_lines)
+                if current_size + file_header_bytes >= max_output_size:
+                    was_limit_reached = True
+                    break
+
+                output_parts.append(file_header)
+                current_size += file_header_bytes
+
+                # Add results for this file
+                for result in file_results:
+                    # Build result block with line numbers
+                    result_lines = []
+
+                    # Calculate line numbers for context
+                    match_line = result.line_number
+                    context_before_count = len(result.context_before) if result.context_before else 0
+                    start_line = match_line - context_before_count
+
+                    # Context before (last 2 lines with line numbers)
+                    if result.context_before:
+                        for i, ctx_line in enumerate(result.context_before[-2:]):
+                            # Calculate actual line number for this context line
+                            line_num = match_line - len(result.context_before[-2:]) + i
+                            result_lines.append(f"│{line_num:4d} │ {ctx_line}")
+
+                    # Matched line (highlighted with >)
+                    result_lines.append(f"│{match_line:4d} │> {result.line_content}")
+
+                    # Context after (first 2 lines with line numbers)
+                    if result.context_after:
+                        for i, ctx_line in enumerate(result.context_after[:2], 1):
+                            line_num = match_line + i
+                            result_lines.append(f"│{line_num:4d} │ {ctx_line}")
+
+                    # Add helpful hint for large files
+                    # Calculate end line for the block
+                    context_after_count = min(len(result.context_after) if result.context_after else 0, 2)
+                    end_line = match_line + context_after_count
+                    block_hint = f"│     └─ Lines {start_line}-{end_line}\n"
+
+                    result_block = "\n".join(result_lines) + "\n" + block_hint
+                    result_bytes = len(result_block.encode('utf-8'))
+
+                    # Check if adding this would exceed limit
+                    if current_size + result_bytes >= max_output_size:
+                        was_limit_reached = True
+                        break
+
+                    output_parts.append(result_block)
+                    current_size += result_bytes
+
+                if was_limit_reached:
+                    break
+
+                output_parts.append("│----\n")
+
+            if was_limit_reached:
+                limit_desc = "15KB" if max_output_size == GEMINI_OUTPUT_BYTES else "0.25MB"
+                output_parts.append(f"\n⚠️ Results truncated due to size limit ({limit_desc}). Use more specific queries or file_pattern to narrow results.")
+
+            result_text = "".join(output_parts).strip()
 
             return self._success_response(
                 result_text,
                 metadata={
                     "count": len(results),
+                    "total_found": total_results,
                     "query": query,
                     "is_regex": is_regex,
-                    "files": list(set(r.file_path for r in results))
+                    "files": list(grouped_results.keys()),
+                    "truncated": was_limit_reached
                 }
             )
 
@@ -346,8 +437,9 @@ class FindSymbolHandler(BaseToolHandler):
             language = None
             if language_str:
                 try:
-                    language = Language(language_str.upper())
-                except ValueError:
+                    # Access enum by name (e.g., "python" -> Language["PYTHON"])
+                    language = Language[language_str.upper()]
+                except (ValueError, KeyError):
                     return self._error_response(
                         ValueError(f"Invalid language: {language_str}")
                     )
@@ -520,41 +612,107 @@ class GrepPatternHandler(BaseToolHandler):
                     metadata={"count": 0, "pattern": pattern}
                 )
 
-            # Format results
-            result_lines = [
-                f"Found {len(results)} matches for pattern '{pattern}':\n"
-            ]
+            # Limit total results
+            total_results = len(results)
+            results = results[:min(max_results, MAX_SEARCH_RESULTS)]
 
-            for i, result in enumerate(results, 1):
-                result_lines.append(f"\n{i}. {result.file_path}:{result.line_number}")
-                if sort_by == "relevance":
-                    result_lines.append(f"   Relevance: {result.relevance_score:.2f}")
+            # Group results by file for better readability
+            from collections import defaultdict
+            grouped_results = defaultdict(list)
+            for result in results:
+                grouped_results[result.file_path].append(result)
 
-                # Show context
-                if result.context_before:
-                    for ctx_line in result.context_before[-2:]:
-                        result_lines.append(f"   | {ctx_line}")
+            # Build output with byte size tracking (provider-specific limits)
+            max_output_size = _get_search_output_limit(context)
+            output_parts = [f"Found {total_results} matches for pattern '{pattern}'"]
+            if total_results > len(results):
+                output_parts[0] += f" (showing {len(results)})"
+            output_parts.append("\n")
 
-                result_lines.append(f"   > {result.line_content}")
+            current_size = len("\n".join(output_parts).encode('utf-8'))
+            was_limit_reached = False
 
-                if result.context_after:
-                    for ctx_line in result.context_after[:2]:
-                        result_lines.append(f"   | {ctx_line}")
+            for file_path, file_results in grouped_results.items():
+                # File header with match count
+                match_count = len(file_results)
+                file_header = f"\n{file_path} ({match_count} match{'es' if match_count != 1 else ''})\n│----\n"
+                file_header_bytes = len(file_header.encode('utf-8'))
 
-            result_text = "\n".join(result_lines)
+                if current_size + file_header_bytes >= max_output_size:
+                    was_limit_reached = True
+                    break
+
+                output_parts.append(file_header)
+                current_size += file_header_bytes
+
+                # Add results for this file
+                for result in file_results:
+                    # Build result block with line numbers
+                    result_lines = []
+
+                    # Calculate line numbers for context
+                    match_line = result.line_number
+                    context_before_count = len(result.context_before) if result.context_before else 0
+                    start_line = match_line - context_before_count
+
+                    # Context before (last 2 lines with line numbers)
+                    if result.context_before:
+                        for i, ctx_line in enumerate(result.context_before[-2:]):
+                            # Calculate actual line number for this context line
+                            line_num = match_line - len(result.context_before[-2:]) + i
+                            result_lines.append(f"│{line_num:4d} │ {ctx_line}")
+
+                    # Matched line (highlighted with >)
+                    result_lines.append(f"│{match_line:4d} │> {result.line_content}")
+
+                    # Context after (first 2 lines with line numbers)
+                    if result.context_after:
+                        for i, ctx_line in enumerate(result.context_after[:2], 1):
+                            line_num = match_line + i
+                            result_lines.append(f"│{line_num:4d} │ {ctx_line}")
+
+                    # Add helpful hint for large files
+                    # Calculate end line for the block
+                    context_after_count = min(len(result.context_after) if result.context_after else 0, 2)
+                    end_line = match_line + context_after_count
+                    block_hint = f"│     └─ Lines {start_line}-{end_line}\n"
+
+                    result_block = "\n".join(result_lines) + "\n" + block_hint
+                    result_bytes = len(result_block.encode('utf-8'))
+
+                    # Check if adding this would exceed limit
+                    if current_size + result_bytes >= max_output_size:
+                        was_limit_reached = True
+                        break
+
+                    output_parts.append(result_block)
+                    current_size += result_bytes
+
+                if was_limit_reached:
+                    break
+
+                output_parts.append("│----\n")
+
+            if was_limit_reached:
+                limit_desc = "15KB" if max_output_size == GEMINI_OUTPUT_BYTES else "0.25MB"
+                output_parts.append(f"\n⚠️ Results truncated due to size limit ({limit_desc}). Use file_pattern or exclude_pattern to narrow results.")
+
+            result_text = "".join(output_parts).strip()
 
             # Get file distribution
             files = {}
-            for r in results:
-                files[r.file_path] = files.get(r.file_path, 0) + 1
+            for file_path, file_results in grouped_results.items():
+                files[file_path] = len(file_results)
 
             return self._success_response(
                 result_text,
                 metadata={
                     "count": len(results),
+                    "total_found": total_results,
                     "pattern": pattern,
                     "files": files,
-                    "sort_by": sort_by
+                    "sort_by": sort_by,
+                    "truncated": was_limit_reached
                 }
             )
 

@@ -285,12 +285,16 @@ YOUR WORK SO FAR:
 - Files created/modified: {files_modified}
 - Validation performed: {validation_performed}
 - Validation passed: {validation_passed}
+- Evaluation mode: {evaluation_mode}
 
 TOOLS USED:
 {tools_used}
 
 FILES YOU CREATED/MODIFIED:
 {modified_files_list}
+
+⚠️ EVALUATION MODE NOTE:
+{evaluation_mode_note}
 
 CRITICAL PRE-COMPLETION VERIFICATION:
 

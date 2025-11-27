@@ -33,7 +33,8 @@ class ReflectionTrigger(Enum):
     CONSECUTIVE_MISTAKES = "consecutive_mistakes"
     PERIODIC = "periodic"
     TRIAL_FAILURE = "trial_failure"  # For multi-trial mode
-    PRE_COMPLETION = "pre_completion"  # Before attempting task completion
+    PRE_COMPLETION = "pre_completion"
+    EDIT_THRASHING = "edit_thrashing"
 
 
 @dataclass
@@ -86,6 +87,9 @@ class ReflectionConfig:
     # Multi-trial settings
     max_trials: int = 5
 
+    # Behavioral controls
+    max_planning_calls: int = 2  # Maximum create_plan tool calls per task
+
     # Repository-level learning
     persist_across_issues: bool = False
     repo_cache_dir: str = ".tarsis/reflections"
@@ -121,6 +125,7 @@ class ReflectionConfig:
             trigger_periodic_interval=get_int("REFLEXION_TRIGGER_PERIODIC_INTERVAL", 5),
             trigger_pre_completion=get_bool("REFLEXION_TRIGGER_PRE_COMPLETION", True),
             max_trials=get_int("REFLEXION_MAX_TRIALS", 5),
+            max_planning_calls=get_int("REFLEXION_MAX_PLANNING_CALLS", 2),
             persist_across_issues=get_bool("REFLEXION_PERSIST_ACROSS_ISSUES", False),
             repo_cache_dir=env_dict.get("REFLEXION_REPO_CACHE_DIR", ".tarsis/reflections"),
         )
@@ -563,7 +568,8 @@ class ReflectionManager:
             CONSECUTIVE_MISTAKES_PROMPT,
             PERIODIC_CHECKPOINT_PROMPT,
             TRIAL_FAILURE_PROMPT,
-            PRE_COMPLETION_PROMPT
+            PRE_COMPLETION_PROMPT,
+            EDIT_THRASHING_PROMPT
         )
 
         # Get appropriate template
@@ -574,6 +580,7 @@ class ReflectionManager:
             ReflectionTrigger.PERIODIC: PERIODIC_CHECKPOINT_PROMPT,
             ReflectionTrigger.TRIAL_FAILURE: TRIAL_FAILURE_PROMPT,
             ReflectionTrigger.PRE_COMPLETION: PRE_COMPLETION_PROMPT,
+            ReflectionTrigger.EDIT_THRASHING: EDIT_THRASHING_PROMPT,
         }
 
         template = template_map.get(trigger, PERIODIC_CHECKPOINT_PROMPT)
@@ -590,6 +597,27 @@ class ReflectionManager:
             "previous_reflections": previous_reflections,
             **context  # Merge in provided context
         }
+
+        # Add eval-specific fields for pre-completion
+        if trigger == ReflectionTrigger.PRE_COMPLETION:
+            evaluation_mode = prompt_context.get("evaluation_mode", False)
+
+            if evaluation_mode:
+                prompt_context["evaluation_mode_note"] = """
+This is EVALUATION MODE (SWE-bench automated testing).
+In evaluation mode:
+- DO NOT expect or require PR creation (PRs are NOT created in evaluation mode)
+- DO NOT expect or require tests (tests are NOT required unless explicitly requested)
+- DO NOT expect or require documentation (docs are NOT required unless explicitly requested)
+- Task is COMPLETE if: bug fix implemented + validation passed (if available)
+- The ONLY requirements are those explicitly stated in the problem statement
+"""
+                prompt_context["test_coverage_check"] = "NOT REQUIRED in evaluation mode (skip this check)"
+                prompt_context["documentation_check"] = "NOT REQUIRED in evaluation mode (skip this check)"
+            else:
+                prompt_context["evaluation_mode_note"] = "Normal mode - all requirements apply"
+                prompt_context["test_coverage_check"] = "Does the task require tests? Have you created test files? Are the tests comprehensive?"
+                prompt_context["documentation_check"] = "Does the task require documentation? Have you added necessary docs/comments?"
 
         # Handle missing keys gracefully
         try:
