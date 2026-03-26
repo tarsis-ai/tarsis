@@ -6,13 +6,19 @@ using a provider pattern for flexibility and extensibility.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import List, Dict, Any, Optional, AsyncIterator
 from enum import Enum
+from typing import Any, Union
+
+# Content type aliases for message payloads
+ContentBlock = dict[str, Any]
+MessageContent = Union[str, list[ContentBlock]]
 
 
 class ModelProvider(Enum):
     """Supported LLM providers"""
+
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     OLLAMA = "ollama"
@@ -23,6 +29,7 @@ class ModelProvider(Enum):
 @dataclass
 class ModelInfo:
     """Information about a specific model"""
+
     id: str  # Model identifier (e.g., "claude-sonnet-4-20250514")
     name: str  # Display name
     provider: ModelProvider
@@ -34,13 +41,15 @@ class ModelInfo:
 @dataclass
 class Message:
     """Represents a message in the conversation"""
+
     role: str  # "user", "assistant", "system"
-    content: Any  # String or list of content blocks
+    content: MessageContent  # String or list of content blocks
 
 
 @dataclass
 class Usage:
     """Token usage information"""
+
     input_tokens: int
     output_tokens: int
     total_tokens: int
@@ -49,9 +58,10 @@ class Usage:
 @dataclass
 class AssistantMessage:
     """Response from the LLM"""
-    content: Any  # String or list of content blocks (including tool uses)
-    stop_reason: Optional[str] = None  # Why the model stopped (end_turn, tool_use, etc.)
-    usage: Optional[Usage] = None
+
+    content: MessageContent  # String or list of content blocks (including tool uses)
+    stop_reason: str | None = None  # Why the model stopped (end_turn, tool_use, etc.)
+    usage: Usage | None = None
 
 
 class ILLMProvider(ABC):
@@ -71,10 +81,10 @@ class ILLMProvider(ABC):
     async def create_message(
         self,
         system_prompt: str,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
-        max_tokens: int = 4096
+        max_tokens: int = 4096,
     ) -> AssistantMessage:
         """
         Create a message (request-response).
@@ -95,11 +105,11 @@ class ILLMProvider(ABC):
     async def create_message_stream(
         self,
         system_prompt: str,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
-        max_tokens: int = 4096
-    ) -> AsyncIterator[Dict[str, Any]]:
+        max_tokens: int = 4096,
+    ) -> AsyncIterator[dict[str, Any]]:
         """
         Create a message with streaming response.
 
@@ -127,7 +137,7 @@ class BaseLLMProvider(ILLMProvider):
     Subclasses implement provider-specific logic.
     """
 
-    def __init__(self, model_id: str, api_key: Optional[str] = None):
+    def __init__(self, model_id: str, api_key: str | None = None):
         self.model_id = model_id
         self.api_key = api_key
         self._validate_config()
@@ -137,7 +147,7 @@ class BaseLLMProvider(ILLMProvider):
         if not self.model_id:
             raise ValueError("model_id is required")
 
-    def _format_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _format_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Format messages for the provider's API.
         Default implementation returns as-is.

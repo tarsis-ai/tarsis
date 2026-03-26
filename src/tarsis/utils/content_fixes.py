@@ -19,7 +19,7 @@ def remove_invalid_chars(text: str) -> str:
     Returns:
         Text with invalid characters removed
     """
-    return text.replace('\uFFFD', '')
+    return text.replace("\ufffd", "")
 
 
 def fix_model_html_escaping(text: str) -> str:
@@ -45,22 +45,62 @@ def fix_model_html_escaping(text: str) -> str:
         Text with HTML entities replaced with actual characters
     """
     # Order matters: decode &amp; last to avoid double-decoding
-    return (text
-        .replace('&gt;', '>')
-        .replace('&lt;', '<')
-        .replace('&quot;', '"')
-        .replace('&apos;', "'")
-        .replace('&#39;', "'")  # Decimal entity for apostrophe
-        .replace('&#x27;', "'")  # Hex entity for apostrophe
-        .replace('&amp;', '&')  # Must be last to avoid double-decoding
+    return (
+        text.replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&quot;", '"')
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")  # Decimal entity for apostrophe
+        .replace("&#x27;", "'")  # Hex entity for apostrophe
+        .replace("&amp;", "&")  # Must be last to avoid double-decoding
     )
 
 
-def apply_model_content_fixes(
-    text: str,
-    model_id: str = "",
-    file_path: str = ""
-) -> str:
+def unescape_model_content(content: str) -> str:
+    """
+    Unescape content that models sometimes double-escape.
+
+    Some models (Gemini, Ollama/local models) double-escape special characters
+    in function call arguments and file content. This function reverses that.
+    """
+    if not isinstance(content, str):
+        return content
+
+    return (
+        content.replace("\\n", "\n")
+        .replace("\\'", "'")
+        .replace('\\"', '"')
+        .replace("\\r", "\r")
+        .replace("\\t", "\t")
+    )
+
+
+def remove_markdown_artifacts(content: str) -> str:
+    """
+    Remove markdown code block markers that models sometimes add.
+
+    Models may wrap content in ```language or ``` markers.
+    This is common in file content or SEARCH/REPLACE blocks.
+    """
+    if not isinstance(content, str):
+        return content
+
+    # Remove leading code block marker
+    if content.startswith("```"):
+        lines = content.split("\n")
+        # Remove first line (```language or just ```)
+        content = "\n".join(lines[1:])
+
+    # Remove trailing code block marker
+    if content.endswith("```"):
+        lines = content.split("\n")
+        # Remove last line (```)
+        content = "\n".join(lines[:-1])
+
+    return content.strip()
+
+
+def apply_model_content_fixes(text: str, model_id: str = "", file_path: str = "") -> str:
     """
     Apply model-specific fixes to content.
 
@@ -76,12 +116,12 @@ def apply_model_content_fixes(
         Fixed content
     """
     # Claude doesn't have HTML escaping issues - skip fixes
-    if 'claude' in model_id.lower():
+    if "claude" in model_id.lower():
         return text
 
     # Don't fix XML/HTML files - they use these entities legitimately
     # But always remove invalid characters
-    uses_escaped_characters = file_path.lower().endswith(('.xml', '.html', '.htm', '.svg'))
+    uses_escaped_characters = file_path.lower().endswith((".xml", ".html", ".htm", ".svg"))
 
     processed = text
 

@@ -7,41 +7,55 @@ discover relevant files in a repository.
 
 import json
 import logging
-from typing import Dict, List, Any, Optional, Set
+from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
-from collections import defaultdict
+from typing import Any
 
-from .scanner import RepositoryScanner
-from .search import CodeSearcher, SymbolFinder, SearchResult
-from .file_types import Language, FileCategory
 from ..llm.provider import ILLMProvider
-
+from .file_types import FileCategory, Language
+from .scanner import RepositoryScanner
+from .search import CodeSearcher, SearchResult, SymbolFinder
 
 logger = logging.getLogger(__name__)
+
+# Limits for LLM ranking prompts
+MAX_FILES_FOR_LLM_RANKING = 20
+MAX_SNIPPET_CHARS = 200
+MAX_EXTRACTED_KEYWORDS = 5
+MIN_KEYWORD_LENGTH = 3
+
+# Heuristic scoring weights (used when LLM is unavailable)
+SCORE_FILENAME_MATCH = 0.3
+SCORE_PER_MATCH = 0.1
+SCORE_MAX_MATCH_CONTRIBUTION = 0.4
+SCORE_SYMBOL_MATCH = 0.3
+SCORE_SOURCE_CODE_BONUS = 0.2
 
 
 class DiscoveryStrategy(Enum):
     """Search strategies for file discovery"""
+
     FILENAME = "filename"  # Search filenames only
-    CONTENT = "content"    # Search file contents
-    SYMBOL = "symbol"      # Search symbols (functions/classes)
+    CONTENT = "content"  # Search file contents
+    SYMBOL = "symbol"  # Search symbols (functions/classes)
     COMBINED = "combined"  # Use all strategies
 
 
 @dataclass
 class FileDiscoveryResult:
     """Represents a discovered file with relevance information"""
+
     file_path: str
     relevance_score: float  # 0.0 - 1.0
     match_count: int
     snippet: str  # Most relevant snippet from file
     reasoning: str  # Why this file is relevant
-    match_types: List[str] = field(default_factory=list)  # e.g., ["content", "symbol"]
+    match_types: list[str] = field(default_factory=list)  # e.g., ["content", "symbol"]
     language: Language = Language.UNKNOWN
     category: FileCategory = FileCategory.UNKNOWN
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary"""
         return {
             "file_path": self.file_path,
@@ -51,23 +65,24 @@ class FileDiscoveryResult:
             "reasoning": self.reasoning,
             "match_types": self.match_types,
             "language": self.language.value,
-            "category": self.category.value
+            "category": self.category.value,
         }
 
 
 @dataclass
 class FileMatchData:
     """Aggregated match data for a single file"""
+
     file_path: str
     filename_matched: bool = False
-    content_matches: List[SearchResult] = field(default_factory=list)
-    symbol_matches: List[SearchResult] = field(default_factory=list)
+    content_matches: list[SearchResult] = field(default_factory=list)
+    symbol_matches: list[SearchResult] = field(default_factory=list)
     total_matches: int = 0
     language: Language = Language.UNKNOWN
     category: FileCategory = FileCategory.UNKNOWN
 
     @property
-    def match_types(self) -> List[str]:
+    def match_types(self) -> list[str]:
         """Get list of match types for this file"""
         types = []
         if self.filename_matched:
@@ -95,7 +110,7 @@ class HybridDiscoveryEngine:
         scanner: RepositoryScanner,
         searcher: CodeSearcher,
         symbol_finder: SymbolFinder,
-        llm_provider: Optional[ILLMProvider] = None
+        llm_provider: ILLMProvider | None = None,
     ):
         """
         Initialize discovery engine.
@@ -117,8 +132,8 @@ class HybridDiscoveryEngine:
         max_files: int = 10,
         strategy: DiscoveryStrategy = DiscoveryStrategy.COMBINED,
         use_llm_ranking: bool = True,
-        include_snippets: bool = True
-    ) -> List[FileDiscoveryResult]:
+        include_snippets: bool = True,
+    ) -> list[FileDiscoveryResult]:
         """
         Discover relevant files for a query.
 
@@ -147,11 +162,7 @@ class HybridDiscoveryEngine:
             symbol_matches = await self._search_symbols(query)
 
         # Step 2: Aggregate results by file
-        file_matches = self._aggregate_results(
-            filename_matches,
-            content_matches,
-            symbol_matches
-        )
+        file_matches = self._aggregate_results(filename_matches, content_matches, symbol_matches)
 
         if not file_matches:
             return []
@@ -169,13 +180,12 @@ class HybridDiscoveryEngine:
                     match_data = file_matches.get(result.file_path)
                     if match_data:
                         result.snippet = self._extract_snippet(
-                            result.file_path,
-                            match_data.content_matches + match_data.symbol_matches
+                            result.file_path, match_data.content_matches + match_data.symbol_matches
                         )
 
         return results[:max_files]
 
-    async def _search_filenames(self, query: str) -> Dict[str, int]:
+    async def _search_filenames(self, query: str) -> dict[str, int]:
         """
         Search for files by name pattern.
 
@@ -201,7 +211,7 @@ class HybridDiscoveryEngine:
 
         return matches
 
-    async def _search_content(self, query: str) -> Dict[str, List[SearchResult]]:
+    async def _search_content(self, query: str) -> dict[str, list[SearchResult]]:
         """
         Search file contents.
 
@@ -221,7 +231,7 @@ class HybridDiscoveryEngine:
 
         return dict(by_file)
 
-    async def _search_symbols(self, query: str) -> Dict[str, List[SearchResult]]:
+    async def _search_symbols(self, query: str) -> dict[str, list[SearchResult]]:
         """
         Search for symbol definitions.
 
@@ -238,10 +248,7 @@ class HybridDiscoveryEngine:
         by_file = defaultdict(list)
         for symbol in symbols:
             # Search for symbol
-            results = self.symbol_finder.find_symbol(
-                symbol_name=symbol,
-                exact_match=False
-            )
+            results = self.symbol_finder.find_symbol(symbol_name=symbol, exact_match=False)
 
             for result in results:
                 by_file[result.file_path].append(result)
@@ -250,10 +257,10 @@ class HybridDiscoveryEngine:
 
     def _aggregate_results(
         self,
-        filename_matches: Dict[str, int],
-        content_matches: Dict[str, List[SearchResult]],
-        symbol_matches: Dict[str, List[SearchResult]]
-    ) -> Dict[str, FileMatchData]:
+        filename_matches: dict[str, int],
+        content_matches: dict[str, list[SearchResult]],
+        symbol_matches: dict[str, list[SearchResult]],
+    ) -> dict[str, FileMatchData]:
         """
         Aggregate all search results by file.
 
@@ -292,7 +299,7 @@ class HybridDiscoveryEngine:
                 symbol_matches=symbol_results,
                 total_matches=len(content_results) + len(symbol_results),
                 language=language,
-                category=category
+                category=category,
             )
 
             aggregated[file_path] = match_data
@@ -300,11 +307,8 @@ class HybridDiscoveryEngine:
         return aggregated
 
     async def _rank_with_llm(
-        self,
-        query: str,
-        file_matches: Dict[str, FileMatchData],
-        max_files: int
-    ) -> List[FileDiscoveryResult]:
+        self, query: str, file_matches: dict[str, FileMatchData], max_files: int
+    ) -> list[FileDiscoveryResult]:
         """
         Use LLM to rank files and provide reasoning.
 
@@ -318,19 +322,18 @@ class HybridDiscoveryEngine:
         """
         # Build prompt with file information
         file_list = []
-        for file_path, match_data in list(file_matches.items())[:20]:  # Limit to top 20
+        for file_path, match_data in list(file_matches.items())[:MAX_FILES_FOR_LLM_RANKING]:
             snippet = self._extract_snippet(
-                file_path,
-                match_data.content_matches + match_data.symbol_matches
+                file_path, match_data.content_matches + match_data.symbol_matches
             )
 
             file_info = {
                 "file_path": file_path,
                 "match_count": match_data.total_matches,
                 "match_types": match_data.match_types,
-                "snippet": snippet[:200] if snippet else "",  # Truncate
+                "snippet": snippet[:MAX_SNIPPET_CHARS] if snippet else "",
                 "language": match_data.language.value,
-                "category": match_data.category.value
+                "category": match_data.category.value,
             }
             file_list.append(file_info)
 
@@ -346,7 +349,7 @@ class HybridDiscoveryEngine:
                 messages=[{"role": "user", "content": prompt}],
                 tools=[],
                 temperature=0.3,
-                max_tokens=2000
+                max_tokens=2000,
             )
 
             # Parse LLM response
@@ -359,11 +362,8 @@ class HybridDiscoveryEngine:
             return self._rank_with_heuristics(query, file_matches, max_files)
 
     def _rank_with_heuristics(
-        self,
-        query: str,
-        file_matches: Dict[str, FileMatchData],
-        max_files: int
-    ) -> List[FileDiscoveryResult]:
+        self, query: str, file_matches: dict[str, FileMatchData], max_files: int
+    ) -> list[FileDiscoveryResult]:
         """
         Rank files using heuristic scoring.
 
@@ -383,18 +383,18 @@ class HybridDiscoveryEngine:
 
             # Filename match bonus
             if match_data.filename_matched:
-                score += 0.3
+                score += SCORE_FILENAME_MATCH
 
             # Match count (normalized)
-            score += min(match_data.total_matches * 0.1, 0.4)
+            score += min(match_data.total_matches * SCORE_PER_MATCH, SCORE_MAX_MATCH_CONTRIBUTION)
 
             # Symbol match bonus (definitions are important)
             if match_data.symbol_matches:
-                score += 0.3
+                score += SCORE_SYMBOL_MATCH
 
             # File category bonus
             if match_data.category == FileCategory.SOURCE_CODE:
-                score += 0.2
+                score += SCORE_SOURCE_CODE_BONUS
             elif match_data.category == FileCategory.TEST:
                 score += 0.1
 
@@ -409,8 +409,7 @@ class HybridDiscoveryEngine:
 
             # Extract snippet
             snippet = self._extract_snippet(
-                file_path,
-                match_data.content_matches + match_data.symbol_matches
+                file_path, match_data.content_matches + match_data.symbol_matches
             )
 
             result = FileDiscoveryResult(
@@ -421,7 +420,7 @@ class HybridDiscoveryEngine:
                 reasoning=f"Found {match_data.total_matches} matches ({', '.join(match_data.match_types)})",
                 match_types=match_data.match_types,
                 language=match_data.language,
-                category=match_data.category
+                category=match_data.category,
             )
             results.append(result)
 
@@ -429,12 +428,7 @@ class HybridDiscoveryEngine:
         results.sort(key=lambda r: r.relevance_score, reverse=True)
         return results[:max_files]
 
-    def _build_ranking_prompt(
-        self,
-        query: str,
-        file_list: List[Dict],
-        max_files: int
-    ) -> str:
+    def _build_ranking_prompt(self, query: str, file_list: list[dict], max_files: int) -> str:
         """Build prompt for LLM ranking"""
         files_json = json.dumps(file_list, indent=2)
 
@@ -464,16 +458,14 @@ Only include files that are actually relevant to the query. Exclude false positi
 Return valid JSON only, no other text."""
 
     def _parse_llm_ranking(
-        self,
-        llm_response: str,
-        file_matches: Dict[str, FileMatchData]
-    ) -> List[FileDiscoveryResult]:
+        self, llm_response: str, file_matches: dict[str, FileMatchData]
+    ) -> list[FileDiscoveryResult]:
         """Parse LLM ranking response into FileDiscoveryResult objects"""
         try:
             # Extract JSON from response
             # Look for JSON array in the response
-            start = llm_response.find('[')
-            end = llm_response.rfind(']') + 1
+            start = llm_response.find("[")
+            end = llm_response.rfind("]") + 1
 
             if start == -1 or end == 0:
                 raise ValueError("No JSON array found in response")
@@ -489,8 +481,7 @@ Return valid JSON only, no other text."""
 
                 match_data = file_matches[file_path]
                 snippet = self._extract_snippet(
-                    file_path,
-                    match_data.content_matches + match_data.symbol_matches
+                    file_path, match_data.content_matches + match_data.symbol_matches
                 )
 
                 result = FileDiscoveryResult(
@@ -501,7 +492,7 @@ Return valid JSON only, no other text."""
                     reasoning=item.get("reasoning", "Relevant to query"),
                     match_types=match_data.match_types,
                     language=match_data.language,
-                    category=match_data.category
+                    category=match_data.category,
                 )
                 results.append(result)
 
@@ -512,10 +503,7 @@ Return valid JSON only, no other text."""
             return []
 
     def _extract_snippet(
-        self,
-        file_path: str,
-        matches: List[SearchResult],
-        max_length: int = 200
+        self, file_path: str, matches: list[SearchResult], max_length: int = 200
     ) -> str:
         """
         Extract most relevant snippet from matches.
@@ -550,7 +538,7 @@ Return valid JSON only, no other text."""
 
         return snippet
 
-    def _extract_filename_keywords(self, query: str) -> List[str]:
+    def _extract_filename_keywords(self, query: str) -> list[str]:
         """
         Extract potential filename keywords from query.
 
@@ -562,9 +550,28 @@ Return valid JSON only, no other text."""
         """
         # Common words to skip
         skip_words = {
-            "and", "or", "the", "a", "an", "in", "on", "at", "to", "for",
-            "with", "by", "from", "of", "file", "files", "code", "logic",
-            "implementation", "function", "class", "module"
+            "and",
+            "or",
+            "the",
+            "a",
+            "an",
+            "in",
+            "on",
+            "at",
+            "to",
+            "for",
+            "with",
+            "by",
+            "from",
+            "of",
+            "file",
+            "files",
+            "code",
+            "logic",
+            "implementation",
+            "function",
+            "class",
+            "module",
         }
 
         words = query.lower().split()
@@ -572,15 +579,15 @@ Return valid JSON only, no other text."""
 
         for word in words:
             # Remove punctuation
-            word = word.strip('.,!?;:()[]{}')
+            word = word.strip(".,!?;:()[]{}")
 
             # Skip short words and common words
-            if len(word) > 3 and word not in skip_words:
+            if len(word) > MIN_KEYWORD_LENGTH and word not in skip_words:
                 keywords.append(word)
 
-        return keywords[:5]  # Limit to top 5
+        return keywords[:MAX_EXTRACTED_KEYWORDS]
 
-    def _extract_symbol_names(self, query: str) -> List[str]:
+    def _extract_symbol_names(self, query: str) -> list[str]:
         """
         Extract potential symbol names from query.
 
@@ -597,7 +604,7 @@ Return valid JSON only, no other text."""
 
         for word in words:
             # Remove punctuation
-            word = word.strip('.,!?;:()[]{}')
+            word = word.strip(".,!?;:()[]{}")
 
             # Capitalized words (potential class names)
             if word and word[0].isupper() and len(word) > 2:

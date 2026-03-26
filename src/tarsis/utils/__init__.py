@@ -2,6 +2,12 @@
 Utility modules for Tarsis.
 """
 
-from .retry import retry_with_backoff, RetryConfig
+from .content_fixes import remove_markdown_artifacts, unescape_model_content
+from .retry import RetryConfig, retry_with_backoff
 
-__all__ = ["retry_with_backoff", "RetryConfig"]
+__all__ = [
+    "RetryConfig",
+    "remove_markdown_artifacts",
+    "retry_with_backoff",
+    "unescape_model_content",
+]

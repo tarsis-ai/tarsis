@@ -5,25 +5,26 @@ Provides functionality to scan and analyze repository file trees
 using GitHub's Git Trees API.
 """
 
-import os
-from typing import List, Dict, Any, Optional, Set
-from dataclasses import dataclass, field
-from collections import defaultdict
 import fnmatch
+import os
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any
 
-from ..github import GitHubClient, GitHubConfig
+from ..github import GitHubClient
 from .cache import RepositoryCache
-from .file_types import FileTypeDetector, FileCategory, Language
+from .file_types import FileCategory, FileTypeDetector, Language
 
 
 @dataclass
 class FileTreeNode:
     """Represents a file or directory in the repository tree"""
+
     path: str
     type: str  # "blob" (file) or "tree" (directory)
-    size: Optional[int] = None
-    sha: Optional[str] = None
-    mode: Optional[str] = None
+    size: int | None = None
+    sha: str | None = None
+    mode: str | None = None
 
     # Derived properties
     name: str = field(init=False)
@@ -40,7 +41,7 @@ class FileTreeNode:
         self.language = FileTypeDetector.detect_language(self.path)
         self.is_binary = FileTypeDetector.is_binary(self.path)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary"""
         return {
             "path": self.path,
@@ -48,9 +49,13 @@ class FileTreeNode:
             "type": self.type,
             "size": self.size,
             "extension": self.extension,
-            "category": self.category.value if isinstance(self.category, FileCategory) else self.category,
-            "language": self.language.value if isinstance(self.language, Language) else self.language,
-            "is_binary": self.is_binary
+            "category": self.category.value
+            if isinstance(self.category, FileCategory)
+            else self.category,
+            "language": self.language.value
+            if isinstance(self.language, Language)
+            else self.language,
+            "is_binary": self.is_binary,
         }
 
 
@@ -62,11 +67,7 @@ class RepositoryScanner:
     tree and provides methods for querying and analyzing the structure.
     """
 
-    def __init__(
-        self,
-        github_client: GitHubClient,
-        cache: Optional[RepositoryCache] = None
-    ):
+    def __init__(self, github_client: GitHubClient, cache: RepositoryCache | None = None):
         """
         Initialize scanner.
 
@@ -76,14 +77,12 @@ class RepositoryScanner:
         """
         self.github = github_client
         self.cache = cache or RepositoryCache()
-        self._tree: Optional[List[FileTreeNode]] = None
-        self._tree_dict: Dict[str, FileTreeNode] = {}
+        self._tree: list[FileTreeNode] | None = None
+        self._tree_dict: dict[str, FileTreeNode] = {}
 
     async def scan_repository(
-        self,
-        ref: str = "main",
-        force_refresh: bool = False
-    ) -> List[FileTreeNode]:
+        self, ref: str = "main", force_refresh: bool = False
+    ) -> list[FileTreeNode]:
         """
         Scan repository and build file tree.
 
@@ -100,15 +99,11 @@ class RepositoryScanner:
         # Check cache
         if not force_refresh:
             cached_data = self.cache.get(
-                self.github.config.repo_owner,
-                self.github.config.repo_name,
-                ref,
-                commit_sha
+                self.github.config.repo_owner, self.github.config.repo_name, ref, commit_sha
             )
             if cached_data:
                 self._tree = [
-                    FileTreeNode(**node) if isinstance(node, dict) else node
-                    for node in cached_data
+                    FileTreeNode(**node) if isinstance(node, dict) else node for node in cached_data
                 ]
                 self._build_tree_dict()
                 return self._tree
@@ -124,7 +119,7 @@ class RepositoryScanner:
                 type=item["type"],
                 size=item.get("size"),
                 sha=item.get("sha"),
-                mode=item.get("mode")
+                mode=item.get("mode"),
             )
 
             # Skip excluded files
@@ -139,11 +134,7 @@ class RepositoryScanner:
         # Cache the results
         cache_data = [node.to_dict() for node in nodes]
         self.cache.set(
-            self.github.config.repo_owner,
-            self.github.config.repo_name,
-            ref,
-            commit_sha,
-            cache_data
+            self.github.config.repo_owner, self.github.config.repo_name, ref, commit_sha, cache_data
         )
 
         return self._tree
@@ -153,7 +144,7 @@ class RepositoryScanner:
         if self._tree:
             self._tree_dict = {node.path: node for node in self._tree}
 
-    async def get_file_tree(self, ref: str = "main") -> List[FileTreeNode]:
+    async def get_file_tree(self, ref: str = "main") -> list[FileTreeNode]:
         """
         Get repository file tree.
 
@@ -168,10 +159,8 @@ class RepositoryScanner:
         return self._tree or []
 
     async def get_files_by_category(
-        self,
-        category: FileCategory,
-        ref: str = "main"
-    ) -> List[FileTreeNode]:
+        self, category: FileCategory, ref: str = "main"
+    ) -> list[FileTreeNode]:
         """
         Get files filtered by category.
 
@@ -183,16 +172,9 @@ class RepositoryScanner:
             List of matching files
         """
         tree = await self.get_file_tree(ref)
-        return [
-            node for node in tree
-            if node.type == "blob" and node.category == category
-        ]
+        return [node for node in tree if node.type == "blob" and node.category == category]
 
-    async def get_files_by_extension(
-        self,
-        extension: str,
-        ref: str = "main"
-    ) -> List[FileTreeNode]:
+    async def get_files_by_extension(self, extension: str, ref: str = "main") -> list[FileTreeNode]:
         """
         Get files filtered by extension.
 
@@ -203,20 +185,17 @@ class RepositoryScanner:
         Returns:
             List of matching files
         """
-        if not extension.startswith('.'):
-            extension = '.' + extension
+        if not extension.startswith("."):
+            extension = "." + extension
 
         tree = await self.get_file_tree(ref)
         return [
-            node for node in tree
-            if node.type == "blob" and node.extension == extension.lower()
+            node for node in tree if node.type == "blob" and node.extension == extension.lower()
         ]
 
     async def get_files_by_language(
-        self,
-        language: Language,
-        ref: str = "main"
-    ) -> List[FileTreeNode]:
+        self, language: Language, ref: str = "main"
+    ) -> list[FileTreeNode]:
         """
         Get files filtered by programming language.
 
@@ -228,17 +207,11 @@ class RepositoryScanner:
             List of matching files
         """
         tree = await self.get_file_tree(ref)
-        return [
-            node for node in tree
-            if node.type == "blob" and node.language == language
-        ]
+        return [node for node in tree if node.type == "blob" and node.language == language]
 
     async def search_files(
-        self,
-        pattern: str,
-        ref: str = "main",
-        case_sensitive: bool = False
-    ) -> List[FileTreeNode]:
+        self, pattern: str, ref: str = "main", case_sensitive: bool = False
+    ) -> list[FileTreeNode]:
         """
         Search for files matching a glob pattern.
 
@@ -268,10 +241,8 @@ class RepositoryScanner:
         return matches
 
     async def get_directory_structure(
-        self,
-        max_depth: Optional[int] = None,
-        ref: str = "main"
-    ) -> Dict[str, Any]:
+        self, max_depth: int | None = None, ref: str = "main"
+    ) -> dict[str, Any]:
         """
         Get hierarchical directory structure.
 
@@ -306,7 +277,7 @@ class RepositoryScanner:
                         "path": node.path,
                         "size": node.size,
                         "category": node.category.value,
-                        "language": node.language.value
+                        "language": node.language.value,
                     }
                 else:
                     # It's a directory
@@ -314,7 +285,7 @@ class RepositoryScanner:
                         current["children"][part] = {
                             "type": "directory",
                             "name": part,
-                            "children": {}
+                            "children": {},
                         }
                     current = current["children"][part]
 
@@ -340,13 +311,13 @@ class RepositoryScanner:
         total_dirs = sum(1 for node in tree if node.type == "tree")
 
         # Group by category
-        by_category: Dict[FileCategory, List[FileTreeNode]] = defaultdict(list)
+        by_category: dict[FileCategory, list[FileTreeNode]] = defaultdict(list)
         for node in tree:
             if node.type == "blob":
                 by_category[node.category].append(node)
 
         # Group by language
-        by_language: Dict[Language, List[FileTreeNode]] = defaultdict(list)
+        by_language: dict[Language, list[FileTreeNode]] = defaultdict(list)
         for node in tree:
             if node.type == "blob" and node.language != Language.UNKNOWN:
                 by_language[node.language].append(node)
@@ -362,7 +333,9 @@ class RepositoryScanner:
         lines = []
         lines.append("# Repository Overview")
         lines.append("")
-        lines.append(f"**Repository**: {self.github.config.repo_owner}/{self.github.config.repo_name}")
+        lines.append(
+            f"**Repository**: {self.github.config.repo_owner}/{self.github.config.repo_name}"
+        )
         lines.append(f"**Branch**: {ref}")
         lines.append("")
 
@@ -392,8 +365,10 @@ class RepositoryScanner:
 
         # Key configuration files
         config_files = [
-            node for node in tree
-            if node.type == "blob" and node.category == FileCategory.CONFIGURATION
+            node
+            for node in tree
+            if node.type == "blob"
+            and node.category == FileCategory.CONFIGURATION
             and "/" not in node.path  # Root level only
         ]
         if config_files:
@@ -404,8 +379,10 @@ class RepositoryScanner:
 
         # Documentation files
         doc_files = [
-            node for node in tree
-            if node.type == "blob" and node.category == FileCategory.DOCUMENTATION
+            node
+            for node in tree
+            if node.type == "blob"
+            and node.category == FileCategory.DOCUMENTATION
             and "/" not in node.path  # Root level only
         ]
         if doc_files:
@@ -418,7 +395,7 @@ class RepositoryScanner:
         source_files = by_category.get(FileCategory.SOURCE_CODE, [])
         if source_files:
             # Group source files by top-level directory
-            source_by_dir: Dict[str, int] = defaultdict(int)
+            source_by_dir: dict[str, int] = defaultdict(int)
             for node in source_files:
                 parts = node.path.split("/")
                 top_dir = parts[0] if len(parts) > 1 else "root"
@@ -426,7 +403,9 @@ class RepositoryScanner:
 
             if source_by_dir:
                 lines.append("## Source Code Structure")
-                for dir_name in sorted(source_by_dir.keys(), key=lambda d: source_by_dir[d], reverse=True):
+                for dir_name in sorted(
+                    source_by_dir.keys(), key=lambda d: source_by_dir[d], reverse=True
+                ):
                     count = source_by_dir[dir_name]
                     lines.append(f"- `{dir_name}/`: {count} source files")
                 lines.append("")
@@ -434,13 +413,13 @@ class RepositoryScanner:
         # Test files
         test_files = by_category.get(FileCategory.TEST, [])
         if test_files:
-            lines.append(f"## Tests")
+            lines.append("## Tests")
             lines.append(f"- {len(test_files)} test files found")
             lines.append("")
 
         return "\n".join(lines)
 
-    def get_node(self, path: str) -> Optional[FileTreeNode]:
+    def get_node(self, path: str) -> FileTreeNode | None:
         """
         Get a specific file tree node by path.
 
@@ -452,6 +431,6 @@ class RepositoryScanner:
         """
         return self._tree_dict.get(path)
 
-    def get_cache_stats(self) -> Dict[str, Any]:
+    def get_cache_stats(self) -> dict[str, Any]:
         """Get cache statistics."""
         return self.cache.get_stats()

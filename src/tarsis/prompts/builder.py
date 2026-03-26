@@ -4,13 +4,14 @@ Prompt builder - Constructs system prompts from modular components.
 Uses a template-based system with reusable components.
 """
 
-from typing import Dict, List, Any, Optional
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
 class PromptComponent:
     """Represents a reusable prompt component"""
+
     name: str
     content: str
     required: bool = True
@@ -28,16 +29,17 @@ class PromptBuilder:
     """
 
     def __init__(self):
-        self.components: Dict[str, PromptComponent] = {}
+        self.components: dict[str, PromptComponent] = {}
         self._register_default_components()
 
     def _register_default_components(self):
         """Register default prompt components"""
 
         # Agent role
-        self.register(PromptComponent(
-            name="AGENT_ROLE",
-            content="""You are Tarsis, an AI assistant specialized in implementing GitHub issues.
+        self.register(
+            PromptComponent(
+                name="AGENT_ROLE",
+                content="""You are Tarsis, an AI assistant specialized in implementing GitHub issues.
 
 Your purpose is to:
 1. Understand issue requirements by reading the issue description and comments
@@ -49,13 +51,15 @@ Your purpose is to:
 You work fully autonomously without human-in-the-loop interaction.
 
 **Core Principle**: Implement precisely what is requested. Do not add unrequested features, tests, documentation, or enhancements.""",
-            required=True
-        ))
+                required=True,
+            )
+        )
 
         # Capabilities
-        self.register(PromptComponent(
-            name="CAPABILITIES",
-            content="""## Your Capabilities
+        self.register(
+            PromptComponent(
+                name="CAPABILITIES",
+                content="""## Your Capabilities
 
 You have access to tools that allow you to:
 - **Read GitHub Issues**: Understand what needs to be implemented
@@ -67,13 +71,15 @@ You have access to tools that allow you to:
 - **Run Validation**: Test your changes with multi-tier validation
 - **Plan Implementation**: Break down work into steps
 - **Complete Tasks**: Signal completion with attempt_completion""",
-            required=True
-        ))
+                required=True,
+            )
+        )
 
         # Rules
-        self.register(PromptComponent(
-            name="RULES",
-            content="""## Important Rules
+        self.register(
+            PromptComponent(
+                name="RULES",
+                content="""## Important Rules
 
 1. **Always read before writing**: Use read_file to understand existing code before making changes
 2. **Create a plan**: For complex issues, use create_plan to outline your approach
@@ -163,13 +169,15 @@ You do NOT have human-in-the-loop workflow. The post_comment tool should ONLY be
 - ✅ Complete the task or report final status in attempt_completion
 
 The post_comment tool is DISABLED during execution - only use it in attempt_completion.""",
-            required=True
-        ))
+                required=True,
+            )
+        )
 
         # Workflow
-        self.register(PromptComponent(
-            name="WORKFLOW",
-            content="""## Recommended Workflow
+        self.register(
+            PromptComponent(
+                name="WORKFLOW",
+                content="""## Recommended Workflow
 
 ### For Bug Fixes (Most Common):
 
@@ -238,8 +246,9 @@ The post_comment tool is DISABLED during execution - only use it in attempt_comp
 - "No tests found" with passing syntax check = SUCCESS, proceed with PR
 
 Never create a PR without validation - broken code wastes reviewer time and delays merges.""",
-            required=True
-        ))
+                required=True,
+            )
+        )
 
     def register(self, component: PromptComponent):
         """Register a prompt component"""
@@ -247,9 +256,9 @@ Never create a PR without validation - broken code wastes reviewer time and dela
 
     def build(
         self,
-        include: Optional[List[str]] = None,
-        exclude: Optional[List[str]] = None,
-        context: Optional[Dict[str, Any]] = None
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> str:
         """
         Build the full system prompt.
@@ -267,24 +276,16 @@ Never create a PR without validation - broken code wastes reviewer time and dela
         # Determine which components to include
         if include is None:
             # Include all required components
-            components_to_use = [
-                comp for comp in self.components.values()
-                if comp.required
-            ]
+            components_to_use = [comp for comp in self.components.values() if comp.required]
         else:
             # Include specified components
             components_to_use = [
-                self.components[name]
-                for name in include
-                if name in self.components
+                self.components[name] for name in include if name in self.components
             ]
 
         # Apply exclusions
         if exclude:
-            components_to_use = [
-                comp for comp in components_to_use
-                if comp.name not in exclude
-            ]
+            components_to_use = [comp for comp in components_to_use if comp.name not in exclude]
 
         # Build prompt sections
         for component in components_to_use:
@@ -299,7 +300,7 @@ Never create a PR without validation - broken code wastes reviewer time and dela
         # Join with separators
         return "\n\n====\n\n".join(sections)
 
-    def _apply_context(self, content: str, context: Dict[str, Any]) -> str:
+    def _apply_context(self, content: str, context: dict[str, Any]) -> str:
         """Apply context variable substitutions to content"""
         # Replace {{VARIABLE}} placeholders with context values
         import re
@@ -308,12 +309,8 @@ Never create a PR without validation - broken code wastes reviewer time and dela
             var_name = match.group(1)
             return str(context.get(var_name, match.group(0)))
 
-        return re.sub(r'\{\{(\w+)\}\}', replace_var, content)
+        return re.sub(r"\{\{(\w+)\}\}", replace_var, content)
 
     def add_context_section(self, name: str, content: str):
         """Add a dynamic context section to the prompt"""
-        self.register(PromptComponent(
-            name=name,
-            content=content,
-            required=False
-        ))
+        self.register(PromptComponent(name=name, content=content, required=False))

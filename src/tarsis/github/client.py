@@ -4,11 +4,12 @@ GitHub API client for Tarsis.
 Provides async access to GitHub API operations needed for issue implementation.
 """
 
-import httpx
 import base64
 import logging
-from typing import Optional, Dict, Any, List
 from dataclasses import dataclass
+from typing import Any
+
+import httpx
 
 from ..utils.retry import retry_with_backoff
 
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class GitHubConfig:
     """GitHub API configuration"""
+
     token: str
     repo_owner: str
     repo_name: str
@@ -28,9 +30,10 @@ class GitHubConfig:
 @dataclass
 class IssueDetails:
     """GitHub issue details"""
+
     number: int
     title: str
-    body: Optional[str]
+    body: str | None
     state: str
     html_url: str
 
@@ -38,6 +41,7 @@ class IssueDetails:
 @dataclass
 class PullRequestDetails:
     """GitHub pull request details"""
+
     number: int
     title: str
     html_url: str
@@ -46,11 +50,13 @@ class PullRequestDetails:
 
 class GitHubAPIError(Exception):
     """Base exception for GitHub API errors"""
+
     pass
 
 
 class GitHubNotFoundError(GitHubAPIError):
     """Resource not found (404)"""
+
     pass
 
 
@@ -70,13 +76,13 @@ class GitHubClient:
             config: GitHub configuration
         """
         self.config = config
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
 
         # Build base headers
         self._headers = {
             "Authorization": f"token {config.token}",
             "Accept": "application/vnd.github.v3+json",
-            "X-GitHub-Api-Version": config.api_version
+            "X-GitHub-Api-Version": config.api_version,
         }
 
         # Build repo path
@@ -94,10 +100,7 @@ class GitHubClient:
     async def connect(self):
         """Initialize HTTP client"""
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                timeout=30.0,
-                follow_redirects=True
-            )
+            self._client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
 
     async def close(self):
         """Close HTTP client"""
@@ -116,12 +119,7 @@ class GitHubClient:
         return f"{self.config.api_url}/{self._repo_path}/{path}"
 
     @retry_with_backoff(max_retries=3)
-    async def _request(
-        self,
-        method: str,
-        path: str,
-        **kwargs
-    ) -> Dict[str, Any]:
+    async def _request(self, method: str, path: str, **kwargs) -> dict[str, Any]:
         """
         Make authenticated API request.
 
@@ -141,12 +139,7 @@ class GitHubClient:
         url = self._build_url(path)
 
         try:
-            response = await client.request(
-                method,
-                url,
-                headers=self._headers,
-                **kwargs
-            )
+            response = await client.request(method, url, headers=self._headers, **kwargs)
             response.raise_for_status()
             return response.json() if response.content else {}
 
@@ -157,7 +150,7 @@ class GitHubClient:
                 f"GitHub API error ({e.response.status_code}): {e.response.text}"
             ) from e
         except httpx.RequestError as e:
-            raise GitHubAPIError(f"Request failed: {str(e)}") from e
+            raise GitHubAPIError(f"Request failed: {e!s}") from e
 
     # ========================================================================
     # Issue Operations
@@ -180,10 +173,10 @@ class GitHubClient:
             title=data["title"],
             body=data.get("body"),
             state=data["state"],
-            html_url=data["html_url"]
+            html_url=data["html_url"],
         )
 
-    async def get_issue_comments(self, issue_number: int) -> List[str]:
+    async def get_issue_comments(self, issue_number: int) -> list[str]:
         """
         Get all comments from an issue.
 
@@ -196,11 +189,7 @@ class GitHubClient:
         data = await self._request("GET", f"issues/{issue_number}/comments")
 
         # Filter out the /implement command
-        return [
-            comment["body"]
-            for comment in data
-            if comment["body"].strip() != "/implement"
-        ]
+        return [comment["body"] for comment in data if comment["body"].strip() != "/implement"]
 
     async def post_issue_comment(self, issue_number: int, body: str) -> None:
         """
@@ -210,11 +199,7 @@ class GitHubClient:
             issue_number: Issue number
             body: Comment text
         """
-        await self._request(
-            "POST",
-            f"issues/{issue_number}/comments",
-            json={"body": body}
-        )
+        await self._request("POST", f"issues/{issue_number}/comments", json={"body": body})
 
     # ========================================================================
     # Repository Operations
@@ -239,11 +224,7 @@ class GitHubClient:
     # File Operations
     # ========================================================================
 
-    async def get_file_content(
-        self,
-        file_path: str,
-        ref: str = "main"
-    ) -> Optional[str]:
+    async def get_file_content(self, file_path: str, ref: str = "main") -> str | None:
         """
         Get file content from repository.
 
@@ -255,10 +236,7 @@ class GitHubClient:
             File content as string, or None if not found
         """
         try:
-            data = await self._request(
-                "GET",
-                f"contents/{file_path}?ref={ref}"
-            )
+            data = await self._request("GET", f"contents/{file_path}?ref={ref}")
 
             # Decode base64 content
             if data.get("type") == "file" and data.get("encoding") == "base64":
@@ -271,11 +249,7 @@ class GitHubClient:
             # File doesn't exist (may be a new file)
             return None
 
-    async def list_directory(
-        self,
-        dir_path: str = "",
-        ref: str = "main"
-    ) -> List[Dict[str, Any]]:
+    async def list_directory(self, dir_path: str = "", ref: str = "main") -> list[dict[str, Any]]:
         """
         List contents of a directory.
 
@@ -328,10 +302,7 @@ class GitHubClient:
         client = self._get_client()
         url = f"{self.config.api_url}/{self._repo_path}/git/refs"
 
-        payload = {
-            "ref": f"refs/heads/{branch_name}",
-            "sha": base_sha
-        }
+        payload = {"ref": f"refs/heads/{branch_name}", "sha": base_sha}
 
         response = await client.post(url, headers=self._headers, json=payload)
         response.raise_for_status()
@@ -356,11 +327,7 @@ class GitHubClient:
     # Git Operations (Low-level)
     # ========================================================================
 
-    async def get_git_tree(
-        self,
-        tree_sha: str,
-        recursive: bool = False
-    ) -> Dict[str, Any]:
+    async def get_git_tree(self, tree_sha: str, recursive: bool = False) -> dict[str, Any]:
         """
         Get a Git tree.
 
@@ -395,21 +362,14 @@ class GitHubClient:
         client = self._get_client()
         url = f"{self.config.api_url}/{self._repo_path}/git/blobs"
 
-        payload = {
-            "content": content,
-            "encoding": "utf-8"
-        }
+        payload = {"content": content, "encoding": "utf-8"}
 
         response = await client.post(url, headers=self._headers, json=payload)
         response.raise_for_status()
 
         return response.json()["sha"]
 
-    async def create_tree(
-        self,
-        base_tree_sha: str,
-        file_changes: List[Dict[str, str]]
-    ) -> str:
+    async def create_tree(self, base_tree_sha: str, file_changes: list[dict[str, str]]) -> str:
         """
         Create a Git tree.
 
@@ -424,22 +384,14 @@ class GitHubClient:
         client = self._get_client()
         url = f"{self.config.api_url}/{self._repo_path}/git/trees"
 
-        payload = {
-            "base_tree": base_tree_sha,
-            "tree": file_changes
-        }
+        payload = {"base_tree": base_tree_sha, "tree": file_changes}
 
         response = await client.post(url, headers=self._headers, json=payload)
         response.raise_for_status()
 
         return response.json()["sha"]
 
-    async def create_commit(
-        self,
-        tree_sha: str,
-        parent_sha: str,
-        message: str
-    ) -> str:
+    async def create_commit(self, tree_sha: str, parent_sha: str, message: str) -> str:
         """
         Create a Git commit.
 
@@ -454,11 +406,7 @@ class GitHubClient:
         client = self._get_client()
         url = f"{self.config.api_url}/{self._repo_path}/git/commits"
 
-        payload = {
-            "message": message,
-            "tree": tree_sha,
-            "parents": [parent_sha]
-        }
+        payload = {"message": message, "tree": tree_sha, "parents": [parent_sha]}
 
         response = await client.post(url, headers=self._headers, json=payload)
         response.raise_for_status()
@@ -470,11 +418,7 @@ class GitHubClient:
     # ========================================================================
 
     async def create_pull_request(
-        self,
-        title: str,
-        body: str,
-        head_branch: str,
-        base_branch: str
+        self, title: str, body: str, head_branch: str, base_branch: str
     ) -> PullRequestDetails:
         """
         Create a pull request.
@@ -488,12 +432,7 @@ class GitHubClient:
         Returns:
             Pull request details
         """
-        payload = {
-            "title": title,
-            "body": body,
-            "head": head_branch,
-            "base": base_branch
-        }
+        payload = {"title": title, "body": body, "head": head_branch, "base": base_branch}
 
         data = await self._request("POST", "pulls", json=payload)
 
@@ -501,5 +440,5 @@ class GitHubClient:
             number=data["number"],
             title=data["title"],
             html_url=data["html_url"],
-            state=data["state"]
+            state=data["state"],
         )

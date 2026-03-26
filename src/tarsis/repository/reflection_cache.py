@@ -12,9 +12,9 @@ This implements repository-level learning as described in the Reflexion framewor
 
 import json
 import logging
-from pathlib import Path
-from typing import List, Dict, Optional
 from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +41,7 @@ class ReflectionCache:
         logger.debug(f"Reflection cache initialized at: {self.cache_dir}")
 
     def save_reflections(
-        self,
-        repo_owner: str,
-        repo_name: str,
-        issue_number: str,
-        reflections: List[Any]
+        self, repo_owner: str, repo_name: str, issue_number: str, reflections: list[Any]
     ) -> None:
         """
         Save reflections to repository cache.
@@ -71,24 +67,21 @@ class ReflectionCache:
                 "issue_number": issue_number,
                 "timestamp": datetime.now().isoformat(),
                 "reflection_count": len(reflections),
-                "reflections": [self._serialize_entry(r) for r in reflections]
+                "reflections": [self._serialize_entry(r) for r in reflections],
             }
 
             # Write to file
-            with open(cache_file, 'w', encoding='utf-8') as f:
+            with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
 
-            logger.info(f"💾 Saved {len(reflections)} reflections to {cache_file}")
+            logger.info(f"Saved {len(reflections)} reflections to {cache_file}")
 
         except Exception as e:
             logger.error(f"Failed to save reflections to cache: {e}", exc_info=True)
 
     def load_reflections(
-        self,
-        repo_owner: str,
-        repo_name: str,
-        max_age_days: int = 30
-    ) -> List[Any]:
+        self, repo_owner: str, repo_name: str, max_age_days: int = 30
+    ) -> list[Any]:
         """
         Load recent reflections from repository cache.
 
@@ -113,7 +106,7 @@ class ReflectionCache:
             # Load from all recent cache files
             for cache_file in repo_cache_dir.glob("issue_*.json"):
                 try:
-                    with open(cache_file, 'r', encoding='utf-8') as f:
+                    with open(cache_file, encoding="utf-8") as f:
                         data = json.load(f)
 
                     # Check file age
@@ -131,7 +124,9 @@ class ReflectionCache:
                     logger.warning(f"Failed to load cache file {cache_file}: {e}")
                     continue
 
-            logger.info(f"📚 Loaded {len(all_reflections)} reflections from cache ({repo_owner}/{repo_name})")
+            logger.info(
+                f"📚 Loaded {len(all_reflections)} reflections from cache ({repo_owner}/{repo_name})"
+            )
             return all_reflections
 
         except Exception as e:
@@ -139,12 +134,8 @@ class ReflectionCache:
             return []
 
     def get_similar_reflections(
-        self,
-        repo_owner: str,
-        repo_name: str,
-        query_context: Dict[str, Any],
-        limit: int = 5
-    ) -> List[Any]:
+        self, repo_owner: str, repo_name: str, query_context: dict[str, Any], limit: int = 5
+    ) -> list[Any]:
         """
         Find reflections similar to current context.
 
@@ -179,10 +170,7 @@ class ReflectionCache:
         return similar
 
     def cleanup_old_reflections(
-        self,
-        repo_owner: str,
-        repo_name: str,
-        max_age_days: int = 90
+        self, repo_owner: str, repo_name: str, max_age_days: int = 90
     ) -> int:
         """
         Remove old reflection cache files.
@@ -206,7 +194,7 @@ class ReflectionCache:
 
             for cache_file in repo_cache_dir.glob("issue_*.json"):
                 try:
-                    with open(cache_file, 'r', encoding='utf-8') as f:
+                    with open(cache_file, encoding="utf-8") as f:
                         data = json.load(f)
 
                     file_date = datetime.fromisoformat(data["timestamp"])
@@ -220,7 +208,7 @@ class ReflectionCache:
                     continue
 
             if removed > 0:
-                logger.info(f"🧹 Cleaned up {removed} old reflection cache files")
+                logger.info(f"Cleaned up {removed} old reflection cache files")
 
             return removed
 
@@ -228,11 +216,7 @@ class ReflectionCache:
             logger.error(f"Failed to cleanup old reflections: {e}", exc_info=True)
             return 0
 
-    def _compute_similarity(
-        self,
-        reflection: Any,
-        query_context: Dict[str, Any]
-    ) -> float:
+    def _compute_similarity(self, reflection: Any, query_context: dict[str, Any]) -> float:
         """
         Compute similarity score between reflection and query context.
 
@@ -248,21 +232,34 @@ class ReflectionCache:
         score = 0.0
 
         # Same trigger type: +1.0
-        if hasattr(reflection, 'trigger'):
-            trigger_value = reflection.trigger.value if hasattr(reflection.trigger, 'value') else str(reflection.trigger)
+        if hasattr(reflection, "trigger"):
+            trigger_value = (
+                reflection.trigger.value
+                if hasattr(reflection.trigger, "value")
+                else str(reflection.trigger)
+            )
             query_trigger = query_context.get("trigger")
             if query_trigger and trigger_value == query_trigger:
                 score += 1.0
 
         # Keyword matching in insight text
-        if hasattr(reflection, 'insight'):
+        if hasattr(reflection, "insight"):
             query_text = str(query_context).lower()
             reflection_text = reflection.insight.lower()
 
             # Common error keywords
             error_keywords = [
-                "test", "validation", "import", "syntax", "type", "error",
-                "file", "missing", "not found", "failed", "exception"
+                "test",
+                "validation",
+                "import",
+                "syntax",
+                "type",
+                "error",
+                "file",
+                "missing",
+                "not found",
+                "failed",
+                "exception",
             ]
 
             for keyword in error_keywords:
@@ -271,8 +268,12 @@ class ReflectionCache:
 
             # Tool names
             tool_keywords = [
-                "modify_file", "commit_changes", "run_validation",
-                "create_branch", "create_pull_request", "read_file"
+                "modify_file",
+                "commit_changes",
+                "run_validation",
+                "create_branch",
+                "create_pull_request",
+                "read_file",
             ]
 
             for tool in tool_keywords:
@@ -280,7 +281,7 @@ class ReflectionCache:
                     score += 0.3
 
         # Context similarity (if available)
-        if hasattr(reflection, 'context'):
+        if hasattr(reflection, "context"):
             query_files = set(query_context.get("files_modified", []))
             reflection_files = set(reflection.context.get("files_modified", []))
 
@@ -293,7 +294,7 @@ class ReflectionCache:
         return score
 
     @staticmethod
-    def _serialize_entry(entry: Any) -> Dict:
+    def _serialize_entry(entry: Any) -> dict:
         """
         Convert ReflectionEntry to JSON-serializable dict.
 
@@ -304,14 +305,16 @@ class ReflectionCache:
             Dict representation
         """
         # Handle both ReflectionEntry objects and dicts
-        if hasattr(entry, '__dict__'):
+        if hasattr(entry, "__dict__"):
             data = {
-                "iteration": getattr(entry, 'iteration', 0),
-                "trigger": getattr(entry, 'trigger').value if hasattr(getattr(entry, 'trigger', None), 'value') else str(getattr(entry, 'trigger', 'unknown')),
-                "context": getattr(entry, 'context', {}),
-                "insight": getattr(entry, 'insight', ''),
-                "timestamp": getattr(entry, 'timestamp', datetime.now().isoformat()),
-                "applied": getattr(entry, 'applied', False)
+                "iteration": getattr(entry, "iteration", 0),
+                "trigger": entry.trigger.value
+                if hasattr(getattr(entry, "trigger", None), "value")
+                else str(getattr(entry, "trigger", "unknown")),
+                "context": getattr(entry, "context", {}),
+                "insight": getattr(entry, "insight", ""),
+                "timestamp": getattr(entry, "timestamp", datetime.now().isoformat()),
+                "applied": getattr(entry, "applied", False),
             }
         else:
             # Already a dict
@@ -320,7 +323,7 @@ class ReflectionCache:
         return data
 
     @staticmethod
-    def _deserialize_entry(data: Dict) -> Any:
+    def _deserialize_entry(data: dict) -> Any:
         """
         Convert dict back to ReflectionEntry.
 
@@ -339,22 +342,23 @@ class ReflectionCache:
                 context=data.get("context", {}),
                 insight=data.get("insight", ""),
                 timestamp=data.get("timestamp", datetime.now().isoformat()),
-                applied=data.get("applied", False)
+                applied=data.get("applied", False),
             )
         except Exception as e:
             logger.warning(f"Failed to deserialize reflection entry: {e}")
             # Return a minimal entry on error
             from ..agent.reflection import ReflectionEntry, ReflectionTrigger
+
             return ReflectionEntry(
                 iteration=0,
                 trigger=ReflectionTrigger.PERIODIC,
                 context={},
                 insight=data.get("insight", "Failed to load reflection"),
                 timestamp=datetime.now().isoformat(),
-                applied=False
+                applied=False,
             )
 
-    def get_cache_stats(self, repo_owner: str, repo_name: str) -> Dict[str, Any]:
+    def get_cache_stats(self, repo_owner: str, repo_name: str) -> dict[str, Any]:
         """
         Get statistics about cached reflections for a repository.
 
@@ -369,28 +373,24 @@ class ReflectionCache:
             repo_cache_dir = self.cache_dir / repo_owner / repo_name
 
             if not repo_cache_dir.exists():
-                return {
-                    "cache_exists": False,
-                    "total_files": 0,
-                    "total_reflections": 0
-                }
+                return {"cache_exists": False, "total_files": 0, "total_reflections": 0}
 
             files = list(repo_cache_dir.glob("issue_*.json"))
             total_reflections = 0
 
             for cache_file in files:
                 try:
-                    with open(cache_file, 'r', encoding='utf-8') as f:
+                    with open(cache_file, encoding="utf-8") as f:
                         data = json.load(f)
                         total_reflections += data.get("reflection_count", 0)
-                except:
+                except (json.JSONDecodeError, OSError, KeyError):
                     continue
 
             return {
                 "cache_exists": True,
                 "total_files": len(files),
                 "total_reflections": total_reflections,
-                "cache_path": str(repo_cache_dir)
+                "cache_path": str(repo_cache_dir),
             }
 
         except Exception as e:

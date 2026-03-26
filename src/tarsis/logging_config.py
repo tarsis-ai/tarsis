@@ -6,12 +6,11 @@ Configures structured logging based on environment variables:
 - LOG_FORMAT: simple, detailed, json
 """
 
+import json
+import logging
 import os
 import sys
-import logging
-import json
 from datetime import datetime
-from typing import Optional
 
 
 class JSONFormatter(logging.Formatter):
@@ -43,10 +42,7 @@ class JSONFormatter(logging.Formatter):
         return json.dumps(log_data)
 
 
-def configure_logging(
-    level: Optional[str] = None,
-    format_style: Optional[str] = None
-) -> None:
+def configure_logging(level: str | None = None, format_style: str | None = None) -> None:
     """
     Configure logging for the application.
 
@@ -75,12 +71,10 @@ def configure_logging(
     elif log_format == "detailed":
         formatter = logging.Formatter(
             fmt="%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
+            datefmt="%Y-%m-%d %H:%M:%S",
         )
     else:  # simple or default
-        formatter = logging.Formatter(
-            fmt="%(levelname)s - %(message)s"
-        )
+        formatter = logging.Formatter(fmt="%(levelname)s - %(message)s")
 
     # Configure root logger
     root_logger = logging.getLogger()

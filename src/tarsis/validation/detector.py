@@ -4,9 +4,7 @@ Test framework and validation tier detection.
 Detects available testing frameworks and validation tools in a repository.
 """
 
-import os
 import subprocess
-from typing import List, Optional, Set, Dict
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -14,6 +12,7 @@ from pathlib import Path
 
 class ValidationTier(Enum):
     """Available validation tiers in order of preference"""
+
     TESTS = "tests"
     STATIC_ANALYSIS = "static_analysis"
     LINTING = "linting"
@@ -23,15 +22,16 @@ class ValidationTier(Enum):
 @dataclass
 class TestDetectionResult:
     """Result of test framework detection"""
+
     has_tests: bool
-    framework: Optional[str] = None  # pytest, jest, unittest, etc.
-    test_files: List[str] = field(default_factory=list)
-    test_directories: List[str] = field(default_factory=list)
-    test_command: Optional[str] = None
-    config_files: List[str] = field(default_factory=list)
+    framework: str | None = None  # pytest, jest, unittest, etc.
+    test_files: list[str] = field(default_factory=list)
+    test_directories: list[str] = field(default_factory=list)
+    test_command: str | None = None
+    config_files: list[str] = field(default_factory=list)
     validation_tier: ValidationTier = ValidationTier.SYNTAX
-    available_tiers: List[ValidationTier] = field(default_factory=list)
-    language: Optional[str] = None  # python, javascript, go, etc.
+    available_tiers: list[ValidationTier] = field(default_factory=list)
+    language: str | None = None  # python, javascript, go, etc.
 
 
 class TestFrameworkDetector:
@@ -124,10 +124,10 @@ class TestFrameworkDetector:
             test_command=test_command,
             config_files=config_files,
             validation_tier=validation_tier,
-            language=language
+            language=language,
         )
 
-    def _detect_language(self) -> Optional[str]:
+    def _detect_language(self) -> str | None:
         """Detect primary programming language"""
         # Count files by extension
         extensions = {}
@@ -164,7 +164,7 @@ class TestFrameworkDetector:
 
         return primary_lang
 
-    def _find_test_directories(self, language: Optional[str]) -> List[str]:
+    def _find_test_directories(self, language: str | None) -> list[str]:
         """Find test directories"""
         test_dirs = []
 
@@ -181,7 +181,7 @@ class TestFrameworkDetector:
 
         return test_dirs
 
-    def _find_test_files(self, language: Optional[str]) -> List[str]:
+    def _find_test_files(self, language: str | None) -> list[str]:
         """Find test files"""
         test_files = []
 
@@ -196,11 +196,8 @@ class TestFrameworkDetector:
         return test_files[:100]  # Limit to first 100
 
     def _detect_framework(
-        self,
-        language: Optional[str],
-        test_files: List[str],
-        test_dirs: List[str]
-    ) -> Optional[str]:
+        self, language: str | None, test_files: list[str], test_dirs: list[str]
+    ) -> str | None:
         """Detect test framework from config files or conventions"""
         # Check for framework-specific config files
         for framework, config_files in self.FRAMEWORK_CONFIGS.items():
@@ -223,6 +220,7 @@ class TestFrameworkDetector:
             if package_json.exists():
                 try:
                     import json
+
                     with open(package_json) as f:
                         data = json.load(f)
                         scripts = data.get("scripts", {})
@@ -261,6 +259,7 @@ class TestFrameworkDetector:
         if config_file == "package.json":
             try:
                 import json
+
                 with open(file_path) as f:
                     data = json.load(f)
                     deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
@@ -271,7 +270,7 @@ class TestFrameworkDetector:
         # For other files, just check existence is enough
         return True
 
-    def _get_test_command(self, framework: Optional[str], language: Optional[str]) -> Optional[str]:
+    def _get_test_command(self, framework: str | None, language: str | None) -> str | None:
         """Get command to run tests"""
         if not framework:
             return None
@@ -289,7 +288,7 @@ class TestFrameworkDetector:
 
         return commands.get(framework)
 
-    def _find_config_files(self, framework: Optional[str]) -> List[str]:
+    def _find_config_files(self, framework: str | None) -> list[str]:
         """Find framework configuration files"""
         if not framework:
             return []
@@ -304,8 +303,16 @@ class TestFrameworkDetector:
     def _should_ignore_path(self, path: Path) -> bool:
         """Check if path should be ignored"""
         ignore_patterns = [
-            ".git", "node_modules", "__pycache__", ".venv", "venv",
-            "dist", "build", ".egg-info", "target", ".pytest_cache"
+            ".git",
+            "node_modules",
+            "__pycache__",
+            ".venv",
+            "venv",
+            "dist",
+            "build",
+            ".egg-info",
+            "target",
+            ".pytest_cache",
         ]
 
         path_str = str(path)
@@ -317,7 +324,7 @@ class ValidationTierDetector:
     Detects available validation tools (static analysis, linters, etc.)
     """
 
-    def __init__(self, repo_path: str, language: Optional[str] = None):
+    def __init__(self, repo_path: str, language: str | None = None):
         """
         Initialize detector.
 
@@ -328,7 +335,7 @@ class ValidationTierDetector:
         self.repo_path = Path(repo_path)
         self.language = language
 
-    def detect_available_tiers(self) -> List[ValidationTier]:
+    def detect_available_tiers(self) -> list[ValidationTier]:
         """
         Detect which validation tiers are available.
 
@@ -354,7 +361,8 @@ class ValidationTierDetector:
         """Check if static analysis tools are available"""
         # Check for config files
         static_configs = {
-            "mypy.ini", "pyproject.toml",  # Python - mypy
+            "mypy.ini",
+            "pyproject.toml",  # Python - mypy
             "tsconfig.json",  # TypeScript
             ".flowconfig",  # JavaScript - Flow
         }
@@ -375,8 +383,13 @@ class ValidationTierDetector:
         """Check if linters are available"""
         # Check for config files
         linter_configs = {
-            ".pylintrc", "pylintrc", ".flake8", "setup.cfg",  # Python
-            ".eslintrc", ".eslintrc.json", ".eslintrc.js",  # JavaScript
+            ".pylintrc",
+            "pylintrc",
+            ".flake8",
+            "setup.cfg",  # Python
+            ".eslintrc",
+            ".eslintrc.json",
+            ".eslintrc.js",  # JavaScript
             "rustfmt.toml",  # Rust
             ".rubocop.yml",  # Ruby
         }
@@ -396,11 +409,7 @@ class ValidationTierDetector:
     def _is_tool_available(self, tool_name: str) -> bool:
         """Check if a tool is available in PATH"""
         try:
-            subprocess.run(
-                [tool_name, "--version"],
-                capture_output=True,
-                timeout=5
-            )
+            subprocess.run([tool_name, "--version"], capture_output=True, timeout=5)
             return True
         except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
             return False

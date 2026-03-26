@@ -6,15 +6,15 @@ local git repository access, such as file renames with history preservation
 and symlink creation.
 """
 
+import logging
 import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional, List, Dict, Any
-import logging
+from typing import Any
 
 try:
-    from git import Repo, GitCommandError
+    from git import GitCommandError, Repo
 except ImportError:
     Repo = None
     GitCommandError = Exception
@@ -24,14 +24,12 @@ logger = logging.getLogger(__name__)
 
 class FileOperationError(Exception):
     """Raised when a file operation fails."""
+
     pass
 
 
 async def rename_file(
-    old_path: str,
-    new_path: str,
-    repo: Repo,
-    commit_message: Optional[str] = None
+    old_path: str, new_path: str, repo: Repo, commit_message: str | None = None
 ) -> str:
     """
     Rename file with git history preservation.
@@ -97,10 +95,7 @@ async def rename_file(
 
 
 async def create_symlink(
-    link_path: str,
-    target_path: str,
-    repo: Repo,
-    commit_message: Optional[str] = None
+    link_path: str, target_path: str, repo: Repo, commit_message: str | None = None
 ) -> str:
     """
     Create symbolic link and commit to repository.
@@ -144,9 +139,7 @@ async def create_symlink(
 
     # Check if link already exists
     if link_full.exists() or link_full.is_symlink():
-        raise FileOperationError(
-            f"Cannot create symlink: '{link_path}' already exists"
-        )
+        raise FileOperationError(f"Cannot create symlink: '{link_path}' already exists")
 
     # Create parent directory if needed
     link_full.parent.mkdir(parents=True, exist_ok=True)
@@ -181,7 +174,7 @@ async def create_symlink(
         raise FileOperationError(f"Git operation failed: {e}")
 
 
-def can_create_symlinks() -> tuple[bool, Optional[str]]:
+def can_create_symlinks() -> tuple[bool, str | None]:
     """
     Check if platform supports symlink creation.
 
@@ -222,7 +215,7 @@ def can_create_symlinks() -> tuple[bool, Optional[str]]:
 
             return True, None
 
-    except (OSError, NotImplementedError) as e:
+    except (OSError, NotImplementedError):
         error_msg = (
             "Symlinks are not supported on this Windows system. "
             "To enable symlinks:\n"
@@ -291,11 +284,8 @@ async def safe_push(repo: Repo, branch: str) -> None:
 
 
 async def batch_modify_files(
-    operations: List[Dict[str, Any]],
-    repo: Repo,
-    commit_message: str,
-    auto_push: bool = True
-) -> Dict[str, Any]:
+    operations: list[dict[str, Any]], repo: Repo, commit_message: str, auto_push: bool = True
+) -> dict[str, Any]:
     """
     Execute multiple file operations in a single atomic commit.
 
@@ -404,9 +394,7 @@ async def batch_modify_files(
 
         # Commit all changes
         commit = repo.index.commit(commit_message)
-        logger.info(
-            f"Batch commit: {len(operations)} operations → {commit.hexsha[:8]}"
-        )
+        logger.info(f"Batch commit: {len(operations)} operations → {commit.hexsha[:8]}")
 
         # Push if requested
         pushed = False
@@ -420,7 +408,7 @@ async def batch_modify_files(
             "commit_sha": commit.hexsha,
             "operations_count": len(operations),
             "files_modified": modified_files,
-            "pushed": pushed
+            "pushed": pushed,
         }
 
     except Exception as e:

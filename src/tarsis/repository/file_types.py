@@ -6,12 +6,12 @@ and categorize files for better repository analysis.
 """
 
 from enum import Enum
-from typing import Optional, Set
 from pathlib import Path
 
 
 class FileCategory(str, Enum):
     """File category classifications"""
+
     SOURCE_CODE = "source_code"
     TEST = "test"
     CONFIGURATION = "configuration"
@@ -26,6 +26,7 @@ class FileCategory(str, Enum):
 
 class Language(str, Enum):
     """Programming language classifications"""
+
     PYTHON = "python"
     JAVASCRIPT = "javascript"
     TYPESCRIPT = "typescript"
@@ -111,20 +112,17 @@ class FileTypeDetector:
         ".conf": FileCategory.CONFIGURATION,
         ".config": FileCategory.CONFIGURATION,
         ".env": FileCategory.CONFIGURATION,
-
         # Documentation
         ".md": FileCategory.DOCUMENTATION,
         ".markdown": FileCategory.DOCUMENTATION,
         ".rst": FileCategory.DOCUMENTATION,
         ".txt": FileCategory.DOCUMENTATION,
         ".adoc": FileCategory.DOCUMENTATION,
-
         # Build/Deploy
         ".dockerfile": FileCategory.BUILD,
         ".dockerignore": FileCategory.BUILD,
         ".gitignore": FileCategory.BUILD,
         ".yml": FileCategory.BUILD,  # Could be CI/CD
-
         # Assets
         ".png": FileCategory.ASSET,
         ".jpg": FileCategory.ASSET,
@@ -132,7 +130,6 @@ class FileTypeDetector:
         ".gif": FileCategory.ASSET,
         ".svg": FileCategory.ASSET,
         ".ico": FileCategory.ASSET,
-
         # Data
         ".csv": FileCategory.DATA,
         ".tsv": FileCategory.DATA,
@@ -143,33 +140,67 @@ class FileTypeDetector:
 
     # File name patterns for special files
     CONFIG_FILES = {
-        "package.json", "package-lock.json", "yarn.lock",
-        "requirements.txt", "pipfile", "pipfile.lock", "pyproject.toml", "setup.py",
-        "cargo.toml", "cargo.lock",
-        "go.mod", "go.sum",
-        "gemfile", "gemfile.lock",
-        "composer.json", "composer.lock",
-        ".gitignore", ".dockerignore", ".npmignore",
-        "tsconfig.json", "jsconfig.json",
-        "webpack.config.js", "vite.config.js",
-        "dockerfile", "docker-compose.yml",
-        ".env", ".env.example", ".env.local",
-        "makefile", "rakefile",
-        ".editorconfig", ".prettierrc", ".eslintrc",
+        "package.json",
+        "package-lock.json",
+        "yarn.lock",
+        "requirements.txt",
+        "pipfile",
+        "pipfile.lock",
+        "pyproject.toml",
+        "setup.py",
+        "cargo.toml",
+        "cargo.lock",
+        "go.mod",
+        "go.sum",
+        "gemfile",
+        "gemfile.lock",
+        "composer.json",
+        "composer.lock",
+        ".gitignore",
+        ".dockerignore",
+        ".npmignore",
+        "tsconfig.json",
+        "jsconfig.json",
+        "webpack.config.js",
+        "vite.config.js",
+        "dockerfile",
+        "docker-compose.yml",
+        ".env",
+        ".env.example",
+        ".env.local",
+        "makefile",
+        "rakefile",
+        ".editorconfig",
+        ".prettierrc",
+        ".eslintrc",
     }
 
     BUILD_FILES = {
-        "dockerfile", "docker-compose.yml", "docker-compose.yaml",
-        "makefile", "rakefile", "build.gradle", "pom.xml",
-        ".gitlab-ci.yml", ".travis.yml", "jenkinsfile",
+        "dockerfile",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "makefile",
+        "rakefile",
+        "build.gradle",
+        "pom.xml",
+        ".gitlab-ci.yml",
+        ".travis.yml",
+        "jenkinsfile",
         ".github/workflows",
     }
 
     DOC_FILES = {
-        "readme.md", "readme.txt", "readme",
-        "license", "license.md", "license.txt",
-        "contributing.md", "changelog.md", "history.md",
-        "authors", "contributors",
+        "readme.md",
+        "readme.txt",
+        "readme",
+        "license",
+        "license.md",
+        "license.txt",
+        "contributing.md",
+        "changelog.md",
+        "history.md",
+        "authors",
+        "contributors",
     }
 
     # Test directory patterns
@@ -177,13 +208,41 @@ class FileTypeDetector:
 
     # Binary extensions (non-text files)
     BINARY_EXTENSIONS = {
-        ".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib",
-        ".exe", ".bin", ".dat",
-        ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z",
-        ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-        ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg",
-        ".mp3", ".mp4", ".avi", ".mov", ".wav",
-        ".woff", ".woff2", ".ttf", ".eot",
+        ".pyc",
+        ".pyo",
+        ".pyd",
+        ".so",
+        ".dll",
+        ".dylib",
+        ".exe",
+        ".bin",
+        ".dat",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".7z",
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".svg",
+        ".mp3",
+        ".mp4",
+        ".avi",
+        ".mov",
+        ".wav",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".eot",
     }
 
     @classmethod
@@ -283,7 +342,7 @@ class FileTypeDetector:
         return category in {FileCategory.SOURCE_CODE, FileCategory.TEST, FileCategory.SCRIPT}
 
     @classmethod
-    def get_source_extensions(cls, language: Optional[Language] = None) -> Set[str]:
+    def get_source_extensions(cls, language: Language | None = None) -> set[str]:
         """
         Get file extensions for source code files.
 
@@ -314,12 +373,25 @@ class FileTypeDetector:
 
         # Exclude patterns
         exclude_dirs = {
-            "node_modules", ".git", ".svn", ".hg",
-            "__pycache__", ".pytest_cache", ".mypy_cache",
-            "venv", "env", ".venv", ".env",
-            "dist", "build", "target",
-            ".idea", ".vscode", ".vs",
-            "coverage", ".coverage",
+            "node_modules",
+            ".git",
+            ".svn",
+            ".hg",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            "venv",
+            "env",
+            ".venv",
+            ".env",
+            "dist",
+            "build",
+            "target",
+            ".idea",
+            ".vscode",
+            ".vs",
+            "coverage",
+            ".coverage",
         }
 
         # Check if any part of the path matches exclude patterns
@@ -327,7 +399,7 @@ class FileTypeDetector:
             return True
 
         # Exclude compiled/generated files
-        if cls.is_binary(file_path) and not path.suffix in {".png", ".jpg", ".svg"}:
+        if cls.is_binary(file_path) and path.suffix not in {".png", ".jpg", ".svg"}:
             return True
 
         return False

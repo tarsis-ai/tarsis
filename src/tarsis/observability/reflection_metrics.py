@@ -11,9 +11,9 @@ These metrics help evaluate whether Reflexion is improving agent performance.
 """
 
 import logging
-from dataclasses import dataclass, field
-from typing import Dict, List
 from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +34,14 @@ class ReflectionMetrics:
     triggers_by_type: Counter = field(default_factory=Counter)
 
     # Trial statistics (multi-trial mode)
-    trials_to_success: List[int] = field(default_factory=list)
+    trials_to_success: list[int] = field(default_factory=list)
     total_trials: int = 0
     successful_trials: int = 0
 
     # Memory statistics
     max_memory_size: int = 0
     avg_memory_size: float = 0.0
-    memory_size_samples: List[int] = field(default_factory=list)
+    memory_size_samples: list[int] = field(default_factory=list)
 
     # Learning statistics
     reflections_generated: int = 0
@@ -102,7 +102,7 @@ class ReflectionMetrics:
         self.cross_issue_hits += 1
         logger.debug("Repository cache hit recorded")
 
-    def get_summary(self) -> Dict[str, any]:
+    def get_summary(self) -> dict[str, Any]:
         """
         Get comprehensive metrics summary.
 
@@ -113,33 +113,30 @@ class ReflectionMetrics:
             # Trigger statistics
             "triggers": dict(self.triggers_by_type),
             "total_triggers": sum(self.triggers_by_type.values()),
-
             # Trial statistics
             "avg_trials_to_success": (
                 sum(self.trials_to_success) / len(self.trials_to_success)
-                if self.trials_to_success else 0
+                if self.trials_to_success
+                else 0
             ),
             "success_rate": (
-                self.successful_trials / self.total_trials
-                if self.total_trials > 0 else 0
+                self.successful_trials / self.total_trials if self.total_trials > 0 else 0
             ),
             "total_trials": self.total_trials,
             "successful_trials": self.successful_trials,
-
             # Memory statistics
             "avg_memory_size": self.avg_memory_size,
             "max_memory_size": self.max_memory_size,
-
             # Learning statistics
             "reflections_generated": self.reflections_generated,
             "reflections_applied": self.reflections_applied,
             "cross_issue_learning": self.cross_issue_hits,
-
             # Application rate
             "application_rate": (
                 self.reflections_applied / self.reflections_generated
-                if self.reflections_generated > 0 else 0
-            )
+                if self.reflections_generated > 0
+                else 0
+            ),
         }
 
     def get_formatted_summary(self) -> str:

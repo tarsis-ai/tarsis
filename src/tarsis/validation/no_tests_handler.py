@@ -4,15 +4,15 @@ Handler for repositories without tests.
 Provides user interaction when no tests are found, allowing the user to decide how to proceed.
 """
 
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, List
-from dataclasses import dataclass
 
 from .detector import TestDetectionResult, ValidationTier
 
 
 class NoTestsDecision(Enum):
     """User decision when no tests are found"""
+
     PROCEED_WITH_VALIDATION = "proceed"  # Proceed with fallback validation
     CREATE_TESTS = "create"  # Ask agent to create tests
     SKIP_VALIDATION = "skip"  # Skip validation entirely
@@ -22,10 +22,11 @@ class NoTestsDecision(Enum):
 @dataclass
 class NoTestsConfig:
     """Configuration for no-tests behavior"""
+
     default_behavior: str = "ask"  # ask, proceed, skip, abort
     allow_user_override: bool = True
     suggest_test_creation: bool = True
-    available_fallback_tiers: List[ValidationTier] = None
+    available_fallback_tiers: list[ValidationTier] = field(default_factory=list)
 
 
 class NoTestsHandler:
@@ -35,7 +36,7 @@ class NoTestsHandler:
     Provides user interaction via ask_followup_question tool to determine how to proceed.
     """
 
-    def __init__(self, config: Optional[NoTestsConfig] = None):
+    def __init__(self, config: NoTestsConfig | None = None):
         """
         Initialize handler.
 
@@ -80,12 +81,11 @@ class NoTestsHandler:
             "proceed": NoTestsDecision.PROCEED_WITH_VALIDATION,
             "skip": NoTestsDecision.SKIP_VALIDATION,
             "abort": NoTestsDecision.ABORT,
-            "ask": NoTestsDecision.PROCEED_WITH_VALIDATION  # Default to proceed if not asking
+            "ask": NoTestsDecision.PROCEED_WITH_VALIDATION,  # Default to proceed if not asking
         }
 
         return behavior_map.get(
-            self.config.default_behavior,
-            NoTestsDecision.PROCEED_WITH_VALIDATION
+            self.config.default_behavior, NoTestsDecision.PROCEED_WITH_VALIDATION
         )
 
     def build_question_text(self, detection_result: TestDetectionResult) -> str:
@@ -103,8 +103,8 @@ class NoTestsHandler:
         question = f"""⚠️ No tests found in {language} repository.
 
 **Detection Results:**
-- Language: {detection_result.language or 'Unknown'}
-- Test directories searched: {', '.join(detection_result.test_directories) if detection_result.test_directories else 'None found'}
+- Language: {detection_result.language or "Unknown"}
+- Test directories searched: {", ".join(detection_result.test_directories) if detection_result.test_directories else "None found"}
 - Test files found: {len(detection_result.test_files)}
 """
 
@@ -117,7 +117,7 @@ class NoTestsHandler:
 
         return question
 
-    def get_question_options(self, detection_result: TestDetectionResult) -> List[str]:
+    def get_question_options(self, detection_result: TestDetectionResult) -> list[str]:
         """
         Get multiple choice options for the user.
 
@@ -131,7 +131,11 @@ class NoTestsHandler:
 
         # Option 1: Proceed with fallback validation
         if detection_result.available_tiers:
-            fallback_tier = detection_result.available_tiers[0].value if detection_result.available_tiers else "syntax checking"
+            fallback_tier = (
+                detection_result.available_tiers[0].value
+                if detection_result.available_tiers
+                else "syntax checking"
+            )
             options.append(f"Proceed with fallback validation ({fallback_tier})")
         else:
             options.append("Proceed with syntax checking only")
@@ -148,7 +152,7 @@ class NoTestsHandler:
 
         return options
 
-    def parse_user_response(self, user_response: str, options: List[str]) -> NoTestsDecision:
+    def parse_user_response(self, user_response: str, options: list[str]) -> NoTestsDecision:
         """
         Parse user response into a decision.
 
@@ -162,9 +166,19 @@ class NoTestsHandler:
         response_lower = user_response.lower().strip()
 
         # Map responses to decisions
-        if "proceed" in response_lower or "fallback" in response_lower or "validation" in response_lower:
+        if (
+            "proceed" in response_lower
+            or "fallback" in response_lower
+            or "validation" in response_lower
+        ):
             return NoTestsDecision.PROCEED_WITH_VALIDATION
-        elif "create" in response_lower or "test" in response_lower and "create" in options[1].lower() if len(options) > 1 else False:
+        elif (
+            "create" in response_lower
+            or ("test" in response_lower
+            and "create" in options[1].lower())
+            if len(options) > 1
+            else False
+        ):
             return NoTestsDecision.CREATE_TESTS
         elif "skip" in response_lower:
             return NoTestsDecision.SKIP_VALIDATION
@@ -174,7 +188,9 @@ class NoTestsHandler:
         # Default to proceed if unclear
         return NoTestsDecision.PROCEED_WITH_VALIDATION
 
-    def format_decision_explanation(self, decision: NoTestsDecision, detection_result: TestDetectionResult) -> str:
+    def format_decision_explanation(
+        self, decision: NoTestsDecision, detection_result: TestDetectionResult
+    ) -> str:
         """
         Format an explanation of the decision for logging/reporting.
 
@@ -196,9 +212,7 @@ class NoTestsHandler:
             NoTestsDecision.SKIP_VALIDATION: (
                 "Skipping validation. Changes will be committed without automated validation."
             ),
-            NoTestsDecision.ABORT: (
-                "Task aborted due to lack of tests."
-            )
+            NoTestsDecision.ABORT: ("Task aborted due to lack of tests."),
         }
 
         return explanations.get(decision, "Unknown decision")
@@ -215,5 +229,5 @@ class NoTestsHandler:
         """
         return {
             "question": self.build_question_text(detection_result),
-            "options": self.get_question_options(detection_result)
+            "options": self.get_question_options(detection_result),
         }

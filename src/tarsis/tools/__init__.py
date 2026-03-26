@@ -2,60 +2,43 @@
 Tools module - Provides all tool handlers for the agent.
 """
 
-from .base import (
-    IToolHandler,
-    BaseToolHandler,
-    ToolDefinition,
-    ToolResponse,
-    ToolCategory
-)
+from .base import BaseToolHandler, IToolHandler, ToolCategory, ToolDefinition, ToolResponse
+from .discovery_tools import DiscoverRelevantFilesHandler
+from .edit_tools import EditFileHandler
 from .executor import ToolExecutor
-from .github_tools import (
-    ReadIssueHandler,
-    CreateBranchHandler,
-    ModifyFileHandler,
-    CommitChangesHandler,
-    CreatePullRequestHandler,
-    PostCommentHandler
-)
 from .file_tools import (
-    ReadFileHandler,
+    GetRepositoryOverviewHandler,
     ListFilesHandler,
+    ReadFileHandler,
     SearchFilesHandler,
-    GetRepositoryOverviewHandler
 )
-from .edit_tools import (
-    EditFileHandler
-)
-from .search_tools import (
-    SearchCodeHandler,
-    FindSymbolHandler,
-    GrepPatternHandler
-)
-from .discovery_tools import (
-    DiscoverRelevantFilesHandler
-)
-from .task_tools import (
-    AttemptCompletionHandler,
-    AskFollowupQuestionHandler,
-    CreatePlanHandler
-)
-from .validation_tools import (
-    RunValidationHandler
-)
-from .git_local_tools import (
-    RenameFileHandler,
-    CreateSymlinkHandler,
-    ModifyFilesLocalHandler,
+from .git_local import (
     CreateBranchLocalHandler,
+    CreateSymlinkHandler,
     GetBranchesLocalHandler,
-    GetDiffLocalHandler
+    GetDiffLocalHandler,
+    ModifyFilesLocalHandler,
+    RenameFileHandler,
 )
+from .github import (
+    CommitChangesHandler,
+    CreateBranchHandler,
+    CreatePullRequestHandler,
+    ModifyFileHandler,
+    PostCommentHandler,
+    ReadIssueHandler,
+)
+from .search_tools import FindSymbolHandler, GrepPatternHandler, SearchCodeHandler
+from .task_tools import AskFollowupQuestionHandler, AttemptCompletionHandler, CreatePlanHandler
+from .validation_tools import RunValidationHandler
 
 
-def create_default_tool_executor() -> ToolExecutor:
+def create_default_tool_executor(app_context=None) -> ToolExecutor:
     """
     Create a ToolExecutor with all default tools registered.
+
+    Args:
+        app_context: Shared AppContext with GitHub client and config.
 
     Returns:
         ToolExecutor with all standard tools
@@ -63,18 +46,18 @@ def create_default_tool_executor() -> ToolExecutor:
     executor = ToolExecutor()
 
     # Register GitHub tools
-    executor.register(ReadIssueHandler())
-    executor.register(CreateBranchHandler())
-    executor.register(ModifyFileHandler())
-    executor.register(CommitChangesHandler())
-    executor.register(CreatePullRequestHandler())
-    executor.register(PostCommentHandler())
+    executor.register(ReadIssueHandler(app_context=app_context))
+    executor.register(CreateBranchHandler(app_context=app_context))
+    executor.register(ModifyFileHandler(app_context=app_context))
+    executor.register(CommitChangesHandler(app_context=app_context))
+    executor.register(CreatePullRequestHandler(app_context=app_context))
+    executor.register(PostCommentHandler(app_context=app_context))
 
     # Register file tools
-    executor.register(ReadFileHandler())
-    executor.register(ListFilesHandler())
-    executor.register(SearchFilesHandler())
-    executor.register(GetRepositoryOverviewHandler())
+    executor.register(ReadFileHandler(app_context=app_context))
+    executor.register(ListFilesHandler(app_context=app_context))
+    executor.register(SearchFilesHandler(app_context=app_context))
+    executor.register(GetRepositoryOverviewHandler(app_context=app_context))
 
     # Register file editing tools (SEARCH/REPLACE blocks)
     executor.register(EditFileHandler())
@@ -107,7 +90,6 @@ def create_default_tool_executor() -> ToolExecutor:
     executor.register(GetBranchesLocalHandler())
     executor.register(GetDiffLocalHandler())
 
-    # Total: 24 tools (17 previous + 6 local git tools + 1 edit tool)
     return executor
 
 

@@ -4,16 +4,14 @@ Validation result reporter.
 Formats validation results for different outputs: PR comments, status badges, and agent feedback.
 """
 
-from typing import Optional
 from .result_types import (
-    ValidationResult,
-    ValidationStatus,
-    TestResult,
     AnalysisResult,
     LintResult,
-    SyntaxResult
+    SyntaxResult,
+    TestResult,
+    ValidationResult,
+    ValidationStatus,
 )
-from .detector import ValidationTier
 
 
 class ValidationReporter:

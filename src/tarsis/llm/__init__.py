@@ -2,25 +2,22 @@
 LLM module - Provides LLM provider abstractions.
 """
 
+from .anthropic_provider import AnthropicProvider
+from .gemini_provider import GeminiProvider
+from .ollama_provider import OllamaProvider
 from .provider import (
-    ILLMProvider,
+    AssistantMessage,
     BaseLLMProvider,
+    ILLMProvider,
+    Message,
     ModelInfo,
     ModelProvider,
-    Message,
     Usage,
-    AssistantMessage
 )
-from .anthropic_provider import AnthropicProvider
-from .ollama_provider import OllamaProvider
-from .gemini_provider import GeminiProvider
 
 
 def create_llm_provider(
-    provider_type: str = "ollama",
-    model_id: str = None,
-    api_key: str = None,
-    **kwargs
+    provider_type: str = "ollama", model_id: str = None, api_key: str = None, **kwargs
 ) -> ILLMProvider:
     """
     Factory function to create an LLM provider.
@@ -40,16 +37,12 @@ def create_llm_provider(
     provider_type = provider_type.lower()
 
     if provider_type == "anthropic":
-        model_id = model_id or "claude-3-5-sonnet-20241022"
+        model_id = model_id or "claude-sonnet-4-6"
         return AnthropicProvider(model_id=model_id, api_key=api_key)
 
     elif provider_type == "ollama":
         model_id = model_id or "qwen2.5-coder:7b"
-        return OllamaProvider(
-            model_id=model_id,
-            base_url=kwargs.get("base_url"),
-            api_key=api_key
-        )
+        return OllamaProvider(model_id=model_id, base_url=kwargs.get("base_url"), api_key=api_key)
 
     elif provider_type == "gemini":
         model_id = model_id or "gemini-2.5-flash"
@@ -57,8 +50,7 @@ def create_llm_provider(
 
     else:
         raise ValueError(
-            f"Unknown provider type: {provider_type}. "
-            f"Supported: anthropic, ollama, gemini"
+            f"Unknown provider type: {provider_type}. Supported: anthropic, ollama, gemini"
         )
 
 

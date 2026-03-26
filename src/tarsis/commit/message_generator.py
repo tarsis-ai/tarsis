@@ -6,18 +6,16 @@ based on file changes and context.
 """
 
 import logging
-from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 
 from ..llm.provider import ILLMProvider
 from .conventional import (
     CommitType,
     detect_commit_type_from_files,
-    detect_commit_type_from_content,
     detect_scope_from_files,
-    format_conventional_commit
+    format_conventional_commit,
 )
-from .validator import validate_commit_message, ValidationSeverity
+from .validator import validate_commit_message
 
 logger = logging.getLogger(__name__)
 
@@ -30,19 +28,19 @@ class FileChange:
     change_type: str  # "create", "update", "delete", "rename"
     additions: int = 0
     deletions: int = 0
-    diff_snippet: Optional[str] = None  # First few lines of diff
-    old_path: Optional[str] = None  # For renames
+    diff_snippet: str | None = None  # First few lines of diff
+    old_path: str | None = None  # For renames
 
 
 @dataclass
 class CommitContext:
     """Context information for generating commit message."""
 
-    file_changes: List[FileChange]
-    branch_name: Optional[str] = None
-    issue_number: Optional[str] = None
-    issue_title: Optional[str] = None
-    additional_context: Optional[str] = None
+    file_changes: list[FileChange]
+    branch_name: str | None = None
+    issue_number: str | None = None
+    issue_title: str | None = None
+    additional_context: str | None = None
 
 
 @dataclass
@@ -51,10 +49,10 @@ class GeneratedCommitMessage:
 
     message: str
     commit_type: CommitType
-    scope: Optional[str]
+    scope: str | None
     confidence: float  # 0.0-1.0, how confident the generator is
-    reasoning: Optional[str] = None  # Why this message was chosen
-    alternatives: Optional[List[str]] = None  # Alternative messages
+    reasoning: str | None = None  # Why this message was chosen
+    alternatives: list[str] | None = None  # Alternative messages
 
 
 # System prompt for commit message generation
@@ -97,7 +95,7 @@ type(scope): description
 Respond with ONLY the commit message, no additional explanation."""
 
 
-def _build_change_summary(changes: List[FileChange]) -> str:
+def _build_change_summary(changes: list[FileChange]) -> str:
     """Build a concise summary of file changes for the LLM."""
     lines = [f"**Total changes:** {len(changes)} file(s) modified\n"]
 
@@ -132,7 +130,9 @@ def _build_change_summary(changes: List[FileChange]) -> str:
             lines.append(f"- {change.path} (-{change.deletions} lines)")
 
     # Add note if truncated
-    total_shown = min(len(creates), 5) + min(len(updates), 5) + min(len(renames), 5) + min(len(deletes), 5)
+    total_shown = (
+        min(len(creates), 5) + min(len(updates), 5) + min(len(renames), 5) + min(len(deletes), 5)
+    )
     if len(changes) > total_shown:
         lines.append(f"\n... and {len(changes) - total_shown} more file(s)")
 
@@ -175,7 +175,7 @@ async def generate_commit_message(
     context: CommitContext,
     llm_provider: ILLMProvider,
     temperature: float = 0.3,
-    max_attempts: int = 3
+    max_attempts: int = 3,
 ) -> GeneratedCommitMessage:
     """
     Generate a commit message using AI.
@@ -213,7 +213,7 @@ async def generate_commit_message(
                 messages=[{"role": "user", "content": user_prompt}],
                 tools=None,  # No tool calling needed
                 temperature=temperature,
-                max_tokens=500  # Commit messages are short
+                max_tokens=500,  # Commit messages are short
             )
 
             # Extract message from response
@@ -260,7 +260,7 @@ async def generate_commit_message(
                         commit_type=parsed.type,
                         scope=parsed.scope,
                         confidence=1.0 - (warning_count * 0.1),  # Reduce confidence for warnings
-                        reasoning=None
+                        reasoning=None,
                     )
 
             # If not valid but this is our last attempt, use best message
@@ -274,7 +274,9 @@ async def generate_commit_message(
         except Exception as e:
             logger.error(f"Error generating commit message (attempt {attempt + 1}): {e}")
             if attempt == max_attempts - 1:
-                raise RuntimeError(f"Failed to generate commit message after {max_attempts} attempts") from e
+                raise RuntimeError(
+                    f"Failed to generate commit message after {max_attempts} attempts"
+                ) from e
 
     # Fallback: Use heuristic generation if AI failed
     if not best_message:
@@ -283,6 +285,7 @@ async def generate_commit_message(
 
     # Parse best message for metadata
     from .conventional import parse_conventional_commit
+
     parsed = parse_conventional_commit(best_message)
 
     return GeneratedCommitMessage(
@@ -290,7 +293,7 @@ async def generate_commit_message(
         commit_type=parsed.type if parsed else CommitType.CHORE,
         scope=parsed.scope if parsed else None,
         confidence=0.5,  # Lower confidence since it has issues
-        reasoning="Generated message has validation warnings"
+        reasoning="Generated message has validation warnings",
     )
 
 
@@ -343,10 +346,7 @@ def _generate_heuristic_message(context: CommitContext) -> GeneratedCommitMessag
 
     # Format message
     message = format_conventional_commit(
-        commit_type=commit_type,
-        description=description,
-        scope=scope,
-        footer=footer
+        commit_type=commit_type, description=description, scope=scope, footer=footer
     )
 
     return GeneratedCommitMessage(
@@ -354,15 +354,15 @@ def _generate_heuristic_message(context: CommitContext) -> GeneratedCommitMessag
         commit_type=commit_type,
         scope=scope,
         confidence=0.3,  # Low confidence for heuristic
-        reasoning="Generated using rule-based heuristics (AI generation failed)"
+        reasoning="Generated using rule-based heuristics (AI generation failed)",
     )
 
 
 async def generate_with_retry(
     context: CommitContext,
     llm_provider: ILLMProvider,
-    user_feedback: Optional[str] = None,
-    previous_attempt: Optional[str] = None
+    user_feedback: str | None = None,
+    previous_attempt: str | None = None,
 ) -> GeneratedCommitMessage:
     """
     Generate commit message with user feedback from previous attempt.
@@ -403,9 +403,8 @@ Please generate an improved commit message addressing the user's feedback."""
 
 
 def extract_changes_from_git_status(
-    status_output: str,
-    diff_output: Optional[str] = None
-) -> List[FileChange]:
+    status_output: str, diff_output: str | None = None
+) -> list[FileChange]:
     """
     Extract file changes from git status output.
 
@@ -448,10 +447,6 @@ def extract_changes_from_git_status(
             path = path_part
             old_path = None
 
-        changes.append(FileChange(
-            path=path,
-            change_type=change_type,
-            old_path=old_path
-        ))
+        changes.append(FileChange(path=path, change_type=change_type, old_path=old_path))
 
     return changes

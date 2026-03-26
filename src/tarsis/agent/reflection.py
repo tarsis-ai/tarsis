@@ -14,13 +14,13 @@ Key components:
 - Integration with AgentTask for autonomous learning
 """
 
-import re
 import logging
-from dataclasses import dataclass, field
+import re
+from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import List, Dict, Optional, Any
-from collections import Counter
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class ReflectionEntry:
 
     iteration: int
     trigger: ReflectionTrigger
-    context: Dict[str, Any]
+    context: dict[str, Any]
     insight: str
     timestamp: str
     applied: bool = False
@@ -91,7 +91,7 @@ class ReflectionConfig:
     repo_cache_dir: str = ".tarsis/reflections"
 
     @classmethod
-    def from_env(cls, env_dict: Dict[str, str]) -> "ReflectionConfig":
+    def from_env(cls, env_dict: dict[str, str]) -> "ReflectionConfig":
         """Create config from environment variables"""
 
         def get_bool(key: str, default: bool) -> bool:
@@ -143,7 +143,7 @@ class ReflectionMemory:
             max_size: Maximum number of reflections to store
         """
         self.max_size = max_size
-        self.entries: List[ReflectionEntry] = []
+        self.entries: list[ReflectionEntry] = []
 
     def add(self, entry: ReflectionEntry) -> None:
         """
@@ -157,13 +157,15 @@ class ReflectionMemory:
         # Enforce max size (FIFO)
         if len(self.entries) > self.max_size:
             removed = self.entries.pop(0)
-            logger.debug(f"Memory full, removed oldest reflection from iteration {removed.iteration}")
+            logger.debug(
+                f"Memory full, removed oldest reflection from iteration {removed.iteration}"
+            )
 
     def has_reflections(self) -> bool:
         """Check if memory contains any reflections"""
         return len(self.entries) > 0
 
-    def get_recent(self, limit: int = 3) -> List[ReflectionEntry]:
+    def get_recent(self, limit: int = 3) -> list[ReflectionEntry]:
         """
         Get most recent reflections.
 
@@ -175,7 +177,7 @@ class ReflectionMemory:
         """
         return self.entries[-limit:]
 
-    def get_by_trigger(self, trigger: ReflectionTrigger) -> List[ReflectionEntry]:
+    def get_by_trigger(self, trigger: ReflectionTrigger) -> list[ReflectionEntry]:
         """
         Get reflections by trigger type.
 
@@ -232,9 +234,9 @@ class ReflectionMemory:
 
         return formatted
 
-    def _group_by_trigger(self) -> Dict[ReflectionTrigger, List[ReflectionEntry]]:
+    def _group_by_trigger(self) -> dict[ReflectionTrigger, list[ReflectionEntry]]:
         """Group reflections by trigger type"""
-        groups: Dict[ReflectionTrigger, List[ReflectionEntry]] = {}
+        groups: dict[ReflectionTrigger, list[ReflectionEntry]] = {}
         for entry in self.entries:
             if entry.trigger not in groups:
                 groups[entry.trigger] = []
@@ -246,7 +248,7 @@ class ReflectionMemory:
         self.entries = []
         logger.debug("Reflection memory cleared")
 
-    def seed_from_cache(self, cached_reflections: List[ReflectionEntry], limit: int = 3) -> None:
+    def seed_from_cache(self, cached_reflections: list[ReflectionEntry], limit: int = 3) -> None:
         """
         Seed memory with cached reflections from repository.
 
@@ -257,11 +259,8 @@ class ReflectionMemory:
         # Prioritize validation failures and recent reflections
         sorted_reflections = sorted(
             cached_reflections,
-            key=lambda r: (
-                r.trigger == ReflectionTrigger.VALIDATION_FAILURE,
-                r.timestamp
-            ),
-            reverse=True
+            key=lambda r: (r.trigger == ReflectionTrigger.VALIDATION_FAILURE, r.timestamp),
+            reverse=True,
         )
 
         for reflection in sorted_reflections[:limit]:
@@ -276,7 +275,7 @@ class ReflectionParser:
     """Parse and extract structured insights from reflections"""
 
     @staticmethod
-    def extract_action_items(reflection_text: str) -> List[str]:
+    def extract_action_items(reflection_text: str) -> list[str]:
         """
         Extract concrete action items from reflection.
 
@@ -290,9 +289,9 @@ class ReflectionParser:
 
         # Look for numbered lists, bullet points, "should", "need to", etc.
         patterns = [
-            r'\d+\.\s*\*\*[^:]+\*\*:\s*(.+)',  # Numbered with bold headers
-            r'[-*]\s*(.+)',  # Bullet points
-            r'(?:should|must|need to)\s+(.+?)(?:\.|$)',  # Action verbs
+            r"\d+\.\s*\*\*[^:]+\*\*:\s*(.+)",  # Numbered with bold headers
+            r"[-*]\s*(.+)",  # Bullet points
+            r"(?:should|must|need to)\s+(.+?)(?:\.|$)",  # Action verbs
         ]
 
         for pattern in patterns:
@@ -310,7 +309,7 @@ class ReflectionParser:
         return unique_items[:5]
 
     @staticmethod
-    def extract_patterns(reflection_text: str) -> List[str]:
+    def extract_patterns(reflection_text: str) -> list[str]:
         """
         Extract identified patterns from reflection.
 
@@ -322,10 +321,10 @@ class ReflectionParser:
         """
         # Look for "pattern", "repeatedly", "similar mistake", etc.
         pattern_indicators = [
-            r'pattern[^.!?]*[.!?]',
-            r'repeatedly[^.!?]*[.!?]',
-            r'similar[^.!?]*mistake[^.!?]*[.!?]',
-            r'keep[^.!?]*(?:making|doing)[^.!?]*[.!?]',
+            r"pattern[^.!?]*[.!?]",
+            r"repeatedly[^.!?]*[.!?]",
+            r"similar[^.!?]*mistake[^.!?]*[.!?]",
+            r"keep[^.!?]*(?:making|doing)[^.!?]*[.!?]",
         ]
 
         patterns = []
@@ -347,14 +346,14 @@ class ReflectionParser:
             One-line summary
         """
         # Look for first substantive sentence or bullet point
-        lines = insight.split('\n')
+        lines = insight.split("\n")
         for line in lines:
             stripped = line.strip()
             # Skip headers and short lines
-            if stripped and len(stripped) > 30 and not stripped.endswith(':'):
+            if stripped and len(stripped) > 30 and not stripped.endswith(":"):
                 # Remove markdown formatting
-                cleaned = re.sub(r'\*\*([^*]+)\*\*', r'\1', stripped)
-                cleaned = re.sub(r'\* ', '', cleaned)
+                cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", stripped)
+                cleaned = re.sub(r"\* ", "", cleaned)
                 return cleaned[:150]  # Truncate to 150 chars
 
         # Fallback: return first 150 chars
@@ -398,23 +397,24 @@ class ReflectionManager:
             repo_owner: Repository owner
             repo_name: Repository name
         """
-        logger.info("🧠 Initializing Reflexion framework")
+        logger.info("Initializing Reflexion framework")
 
         # Initialize repository cache if persistence enabled
         if self.config.persist_across_issues:
             try:
                 from ..repository.reflection_cache import ReflectionCache
+
                 self.repo_cache = ReflectionCache(self.config.repo_cache_dir)
 
                 # Load past reflections
-                logger.info("📚 Loading repository-level reflections...")
+                logger.info("Loading repository-level reflections...")
                 past_reflections = self.repo_cache.load_reflections(
                     repo_owner, repo_name, max_age_days=30
                 )
 
                 if past_reflections:
                     self.memory.seed_from_cache(past_reflections, limit=3)
-                    logger.info(f"✅ Loaded {len(self.memory.entries)} past reflections")
+                    logger.info(f"Loaded {len(self.memory.entries)} past reflections")
                 else:
                     logger.info("No past reflections found in cache")
 
@@ -442,20 +442,17 @@ class ReflectionManager:
             return
 
         try:
-            logger.info("💾 Saving reflections to repository cache...")
+            logger.info("Saving reflections to repository cache...")
             self.repo_cache.save_reflections(
                 repo_owner, repo_name, issue_number, self.memory.entries
             )
-            logger.info("✅ Reflections saved for future issues")
+            logger.info("Reflections saved for future issues")
         except Exception as e:
             logger.error(f"Failed to save reflections to cache: {e}")
 
     async def trigger_reflection(
-        self,
-        trigger: ReflectionTrigger,
-        context: Dict[str, Any],
-        conversation_history: List[Any]
-    ) -> Optional[ReflectionEntry]:
+        self, trigger: ReflectionTrigger, context: dict[str, Any], conversation_history: list[Any]
+    ) -> ReflectionEntry | None:
         """
         Trigger self-reflection and store insight.
 
@@ -467,7 +464,7 @@ class ReflectionManager:
         Returns:
             Generated reflection entry, or None if reflection failed
         """
-        logger.info(f"🧠 Reflection triggered: {trigger.value}")
+        logger.info(f"Reflection triggered: {trigger.value}")
         logger.debug(f"Context: {context}")
 
         try:
@@ -484,7 +481,7 @@ class ReflectionManager:
                 context=context,
                 insight=reflection_text,
                 timestamp=datetime.now().isoformat(),
-                applied=False
+                applied=False,
             )
 
             # Store in memory
@@ -495,9 +492,11 @@ class ReflectionManager:
             self.triggers_by_type[trigger.value] += 1
 
             # Log insight summary
-            insight_preview = reflection_text[:150] + "..." if len(reflection_text) > 150 else reflection_text
-            logger.info(f"💡 Insight: {insight_preview}")
-            logger.info(f"📊 Memory: {len(self.memory.entries)}/{self.config.memory_size}")
+            insight_preview = (
+                reflection_text[:150] + "..." if len(reflection_text) > 150 else reflection_text
+            )
+            logger.info(f"Insight: {insight_preview}")
+            logger.info(f"Memory: {len(self.memory.entries)}/{self.config.memory_size}")
 
             return entry
 
@@ -523,7 +522,7 @@ class ReflectionManager:
             messages=[{"role": "user", "content": prompt}],
             tools=None,  # No tool calling during reflection
             temperature=self.config.temperature,  # 0.5 for creativity
-            max_tokens=2048  # Longer reflections
+            max_tokens=2048,  # Longer reflections
         )
 
         # Extract content (handle both string and structured responses)
@@ -540,10 +539,7 @@ class ReflectionManager:
             return str(response.content)
 
     def _build_reflection_prompt(
-        self,
-        trigger: ReflectionTrigger,
-        context: Dict[str, Any],
-        conversation_history: List[Any]
+        self, trigger: ReflectionTrigger, context: dict[str, Any], conversation_history: list[Any]
     ) -> str:
         """
         Build context-specific reflection prompt.
@@ -558,12 +554,12 @@ class ReflectionManager:
         """
         # Local import
         from ..prompts.reflection_prompts import (
-            VALIDATION_FAILURE_PROMPT,
-            TOOL_ERROR_PROMPT,
             CONSECUTIVE_MISTAKES_PROMPT,
             PERIODIC_CHECKPOINT_PROMPT,
+            PRE_COMPLETION_PROMPT,
+            TOOL_ERROR_PROMPT,
             TRIAL_FAILURE_PROMPT,
-            PRE_COMPLETION_PROMPT
+            VALIDATION_FAILURE_PROMPT,
         )
 
         # Get appropriate template
@@ -588,7 +584,7 @@ class ReflectionManager:
         prompt_context = {
             "recent_actions": recent_actions,
             "previous_reflections": previous_reflections,
-            **context  # Merge in provided context
+            **context,  # Merge in provided context
         }
 
         # Handle missing keys gracefully
@@ -597,12 +593,12 @@ class ReflectionManager:
         except KeyError as e:
             logger.warning(f"Missing key in reflection prompt: {e}, using defaults")
             # Fill in missing keys with empty strings
-            for key in re.findall(r'\{(\w+)\}', template):
+            for key in re.findall(r"\{(\w+)\}", template):
                 if key not in prompt_context:
                     prompt_context[key] = "N/A"
             return template.format(**prompt_context)
 
-    def _extract_recent_actions(self, conversation_history: List[Any], limit: int = 5) -> str:
+    def _extract_recent_actions(self, conversation_history: list[Any], limit: int = 5) -> str:
         """
         Extract recent actions from conversation history.
 
@@ -621,17 +617,17 @@ class ReflectionManager:
         # Get last N messages
         for msg in conversation_history[-limit:]:
             # Handle tool uses
-            if hasattr(msg, 'tool_uses') and msg.tool_uses:
+            if hasattr(msg, "tool_uses") and msg.tool_uses:
                 for tool_use in msg.tool_uses:
                     action = f"- Used tool: {tool_use.name}"
-                    if hasattr(tool_use, 'input') and tool_use.input:
+                    if hasattr(tool_use, "input") and tool_use.input:
                         # Truncate input for readability
                         input_summary = str(tool_use.input)[:100]
                         action += f" (input: {input_summary}...)"
                     recent_actions.append(action)
 
             # Handle user messages
-            elif hasattr(msg, 'role') and msg.role == 'user':
+            elif hasattr(msg, "role") and msg.role == "user":
                 content = str(msg.content)[:150]
                 recent_actions.append(f"- User message: {content}...")
 

@@ -8,20 +8,20 @@ Provides fast code search capabilities including:
 - Result ranking and relevance scoring
 """
 
-import os
+import json
 import re
 import subprocess
-from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-import json
+from typing import Any
 
-from .file_types import FileTypeDetector, FileCategory, Language
+from .file_types import FileCategory, FileTypeDetector, Language
 
 
 class SearchType(Enum):
     """Type of search to perform"""
+
     TEXT = "text"  # Plain text search
     REGEX = "regex"  # Regular expression search
     SYMBOL = "symbol"  # Symbol (function/class) search
@@ -30,6 +30,7 @@ class SearchType(Enum):
 
 class SymbolType(Enum):
     """Type of code symbol"""
+
     FUNCTION = "function"
     CLASS = "class"
     METHOD = "method"
@@ -43,21 +44,22 @@ class SymbolType(Enum):
 @dataclass
 class SearchResult:
     """Represents a single search result"""
+
     file_path: str
     line_number: int
     line_content: str
     match_start: int
     match_end: int
-    context_before: List[str] = field(default_factory=list)
-    context_after: List[str] = field(default_factory=list)
+    context_before: list[str] = field(default_factory=list)
+    context_after: list[str] = field(default_factory=list)
     relevance_score: float = 0.0
 
     # Additional metadata
     language: Language = Language.UNKNOWN
     category: FileCategory = FileCategory.UNKNOWN
-    symbol_type: Optional[SymbolType] = None
+    symbol_type: SymbolType | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary"""
         return {
             "file_path": self.file_path,
@@ -70,19 +72,20 @@ class SearchResult:
             "relevance_score": self.relevance_score,
             "language": self.language.value,
             "category": self.category.value,
-            "symbol_type": self.symbol_type.value if self.symbol_type else None
+            "symbol_type": self.symbol_type.value if self.symbol_type else None,
         }
 
 
 @dataclass
 class SearchOptions:
     """Options for code search"""
+
     query: str
     search_type: SearchType = SearchType.TEXT
     case_sensitive: bool = False
     whole_word: bool = False
-    file_pattern: Optional[str] = None  # e.g., "*.py"
-    exclude_pattern: Optional[str] = None
+    file_pattern: str | None = None  # e.g., "*.py"
+    exclude_pattern: str | None = None
     context_lines: int = 2
     max_results: int = 50
     sort_by: str = "relevance"  # relevance, file_path, line_number
@@ -109,18 +112,14 @@ class CodeSearcher:
     def _verify_ripgrep(self) -> None:
         """Verify that ripgrep is installed"""
         try:
-            subprocess.run(
-                ["rg", "--version"],
-                capture_output=True,
-                check=True
-            )
+            subprocess.run(["rg", "--version"], capture_output=True, check=True)
         except (subprocess.CalledProcessError, FileNotFoundError):
             raise RuntimeError(
                 "ripgrep (rg) is not installed or not in PATH. "
                 "Install from: https://github.com/BurntSushi/ripgrep"
             )
 
-    def search(self, options: SearchOptions) -> List[SearchResult]:
+    def search(self, options: SearchOptions) -> list[SearchResult]:
         """
         Perform code search with given options.
 
@@ -136,11 +135,7 @@ class CodeSearcher:
         # Execute search
         try:
             result = subprocess.run(
-                cmd,
-                cwd=self.repository_path,
-                capture_output=True,
-                text=True,
-                timeout=30
+                cmd, cwd=self.repository_path, capture_output=True, text=True, timeout=30
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError("Search timed out after 30 seconds")
@@ -160,9 +155,9 @@ class CodeSearcher:
             results.sort(key=lambda r: (r.line_number, r.file_path))
 
         # Limit results
-        return results[:options.max_results]
+        return results[: options.max_results]
 
-    def _build_rg_command(self, options: SearchOptions) -> List[str]:
+    def _build_rg_command(self, options: SearchOptions) -> list[str]:
         """Build ripgrep command from options"""
         cmd = ["rg", "--json"]
 
@@ -187,16 +182,26 @@ class CodeSearcher:
             cmd.extend(["--glob", f"!{options.exclude_pattern}"])
 
         # Default excludes
-        cmd.extend([
-            "--glob", "!.git",
-            "--glob", "!node_modules",
-            "--glob", "!__pycache__",
-            "--glob", "!*.pyc",
-            "--glob", "!.venv",
-            "--glob", "!venv",
-            "--glob", "!dist",
-            "--glob", "!build"
-        ])
+        cmd.extend(
+            [
+                "--glob",
+                "!.git",
+                "--glob",
+                "!node_modules",
+                "--glob",
+                "!__pycache__",
+                "--glob",
+                "!*.pyc",
+                "--glob",
+                "!.venv",
+                "--glob",
+                "!venv",
+                "--glob",
+                "!dist",
+                "--glob",
+                "!build",
+            ]
+        )
 
         # Add the search pattern
         if options.search_type == SearchType.REGEX:
@@ -208,18 +213,14 @@ class CodeSearcher:
 
         return cmd
 
-    def _parse_rg_output(
-        self,
-        output: str,
-        options: SearchOptions
-    ) -> List[SearchResult]:
+    def _parse_rg_output(self, output: str, options: SearchOptions) -> list[SearchResult]:
         """Parse ripgrep JSON output into SearchResult objects"""
         results = []
         current_match = None
         context_before = []
         context_after = []
 
-        for line in output.strip().split('\n'):
+        for line in output.strip().split("\n"):
             if not line:
                 continue
 
@@ -231,7 +232,7 @@ class CodeSearcher:
                     match_data = data.get("data", {})
                     path = match_data.get("path", {}).get("text", "")
                     line_num = match_data.get("line_number", 0)
-                    line_text = match_data.get("lines", {}).get("text", "").rstrip('\n')
+                    line_text = match_data.get("lines", {}).get("text", "").rstrip("\n")
 
                     # Get match positions
                     submatches = match_data.get("submatches", [])
@@ -256,7 +257,7 @@ class CodeSearcher:
                         context_before=context_before.copy(),
                         context_after=[],
                         language=language,
-                        category=category
+                        category=category,
                     )
 
                     results.append(result)
@@ -266,7 +267,7 @@ class CodeSearcher:
                 elif msg_type == "context":
                     # Context lines (before or after match)
                     context_data = data.get("data", {})
-                    line_text = context_data.get("lines", {}).get("text", "").rstrip('\n')
+                    line_text = context_data.get("lines", {}).get("text", "").rstrip("\n")
 
                     if current_match and len(current_match.context_after) < options.context_lines:
                         current_match.context_after.append(line_text)
@@ -282,11 +283,8 @@ class CodeSearcher:
         return results
 
     def search_text(
-        self,
-        query: str,
-        file_pattern: Optional[str] = None,
-        max_results: int = 50
-    ) -> List[SearchResult]:
+        self, query: str, file_pattern: str | None = None, max_results: int = 50
+    ) -> list[SearchResult]:
         """
         Simple text search.
 
@@ -302,16 +300,13 @@ class CodeSearcher:
             query=query,
             search_type=SearchType.TEXT,
             file_pattern=file_pattern,
-            max_results=max_results
+            max_results=max_results,
         )
         return self.search(options)
 
     def search_regex(
-        self,
-        pattern: str,
-        file_pattern: Optional[str] = None,
-        max_results: int = 50
-    ) -> List[SearchResult]:
+        self, pattern: str, file_pattern: str | None = None, max_results: int = 50
+    ) -> list[SearchResult]:
         """
         Regex pattern search.
 
@@ -327,7 +322,7 @@ class CodeSearcher:
             query=pattern,
             search_type=SearchType.REGEX,
             file_pattern=file_pattern,
-            max_results=max_results
+            max_results=max_results,
         )
         return self.search(options)
 
@@ -344,7 +339,7 @@ class ResultRanker:
     """
 
     @staticmethod
-    def rank_results(results: List[SearchResult], query: str) -> List[SearchResult]:
+    def rank_results(results: list[SearchResult], query: str) -> list[SearchResult]:
         """
         Rank search results by relevance.
 
@@ -373,7 +368,7 @@ class ResultRanker:
                     score += 2.0
 
                 # Whole word match bonus
-                if re.search(rf'\b{re.escape(query)}\b', result.line_content):
+                if re.search(rf"\b{re.escape(query)}\b", result.line_content):
                     score += 2.0
 
             # 2. Match location (beginning of line = more important)
@@ -393,7 +388,7 @@ class ResultRanker:
                 score += 3.0
 
             # 5. File path depth (shorter = more important)
-            depth = result.file_path.count('/')
+            depth = result.file_path.count("/")
             score += max(0, 5 - depth) * 0.5
 
             # 6. Penalize very long lines (likely minified or generated)
@@ -411,30 +406,34 @@ class ResultRanker:
 
         # Python
         if language == Language.PYTHON:
-            if line_stripped.startswith(('def ', 'class ', 'async def ')):
+            if line_stripped.startswith(("def ", "class ", "async def ")):
                 return True
 
         # JavaScript/TypeScript
         elif language in (Language.JAVASCRIPT, Language.TYPESCRIPT):
-            if any(keyword in line_stripped for keyword in
-                   ['function ', 'class ', 'const ', 'let ', 'var ']):
-                if '=' in line_stripped or 'function' in line_stripped:
+            if any(
+                keyword in line_stripped
+                for keyword in ["function ", "class ", "const ", "let ", "var "]
+            ):
+                if "=" in line_stripped or "function" in line_stripped:
                     return True
 
         # Go
         elif language == Language.GO:
-            if line_stripped.startswith('func '):
+            if line_stripped.startswith("func "):
                 return True
 
         # Java/C#
         elif language in (Language.JAVA, Language.CSHARP):
-            if any(keyword in line_stripped for keyword in
-                   ['class ', 'interface ', 'public ', 'private ', 'protected ']):
+            if any(
+                keyword in line_stripped
+                for keyword in ["class ", "interface ", "public ", "private ", "protected "]
+            ):
                 return True
 
         # Rust
         elif language == Language.RUST:
-            if line_stripped.startswith(('fn ', 'struct ', 'enum ', 'trait ', 'impl ')):
+            if line_stripped.startswith(("fn ", "struct ", "enum ", "trait ", "impl ")):
                 return True
 
         return False
@@ -443,34 +442,34 @@ class ResultRanker:
 # Language-specific symbol patterns
 SYMBOL_PATTERNS = {
     Language.PYTHON: {
-        SymbolType.FUNCTION: r'^\s*def\s+{symbol}\s*\(',
-        SymbolType.CLASS: r'^\s*class\s+{symbol}\s*[:\(]',
-        SymbolType.IMPORT: r'^\s*(?:from\s+\S+\s+)?import\s+.*\b{symbol}\b',
+        SymbolType.FUNCTION: r"^\s*def\s+{symbol}\s*\(",
+        SymbolType.CLASS: r"^\s*class\s+{symbol}\s*[:\(]",
+        SymbolType.IMPORT: r"^\s*(?:from\s+\S+\s+)?import\s+.*\b{symbol}\b",
     },
     Language.JAVASCRIPT: {
-        SymbolType.FUNCTION: r'function\s+{symbol}\s*\(',
-        SymbolType.CLASS: r'class\s+{symbol}\s*[{{]',
-        SymbolType.CONSTANT: r'const\s+{symbol}\s*=',
-        SymbolType.VARIABLE: r'(?:let|var)\s+{symbol}\s*=',
+        SymbolType.FUNCTION: r"function\s+{symbol}\s*\(",
+        SymbolType.CLASS: r"class\s+{symbol}\s*[{{]",
+        SymbolType.CONSTANT: r"const\s+{symbol}\s*=",
+        SymbolType.VARIABLE: r"(?:let|var)\s+{symbol}\s*=",
     },
     Language.TYPESCRIPT: {
-        SymbolType.FUNCTION: r'function\s+{symbol}\s*[<(]',
-        SymbolType.CLASS: r'class\s+{symbol}\s*[<{{]',
-        SymbolType.INTERFACE: r'interface\s+{symbol}\s*[{{]',
-        SymbolType.TYPE: r'type\s+{symbol}\s*=',
+        SymbolType.FUNCTION: r"function\s+{symbol}\s*[<(]",
+        SymbolType.CLASS: r"class\s+{symbol}\s*[<{{]",
+        SymbolType.INTERFACE: r"interface\s+{symbol}\s*[{{]",
+        SymbolType.TYPE: r"type\s+{symbol}\s*=",
     },
     Language.GO: {
-        SymbolType.FUNCTION: r'func\s+(?:\([^)]*\)\s+)?{symbol}\s*\(',
-        SymbolType.TYPE: r'type\s+{symbol}\s+(?:struct|interface)',
+        SymbolType.FUNCTION: r"func\s+(?:\([^)]*\)\s+)?{symbol}\s*\(",
+        SymbolType.TYPE: r"type\s+{symbol}\s+(?:struct|interface)",
     },
     Language.JAVA: {
-        SymbolType.CLASS: r'class\s+{symbol}\s*[{{<]',
-        SymbolType.INTERFACE: r'interface\s+{symbol}\s*[{{<]',
-        SymbolType.METHOD: r'(?:public|private|protected).*\s+{symbol}\s*\(',
+        SymbolType.CLASS: r"class\s+{symbol}\s*[{{<]",
+        SymbolType.INTERFACE: r"interface\s+{symbol}\s*[{{<]",
+        SymbolType.METHOD: r"(?:public|private|protected).*\s+{symbol}\s*\(",
     },
     Language.RUST: {
-        SymbolType.FUNCTION: r'fn\s+{symbol}\s*[<(]',
-        SymbolType.TYPE: r'(?:struct|enum|trait)\s+{symbol}\s*[{{<]',
+        SymbolType.FUNCTION: r"fn\s+{symbol}\s*[<(]",
+        SymbolType.TYPE: r"(?:struct|enum|trait)\s+{symbol}\s*[{{<]",
     },
 }
 
@@ -492,10 +491,10 @@ class SymbolFinder:
     def find_symbol(
         self,
         symbol_name: str,
-        symbol_type: Optional[SymbolType] = None,
-        language: Optional[Language] = None,
-        exact_match: bool = True
-    ) -> List[SearchResult]:
+        symbol_type: SymbolType | None = None,
+        language: Language | None = None,
+        exact_match: bool = True,
+    ) -> list[SearchResult]:
         """
         Find symbol definitions in code.
 
@@ -532,16 +531,14 @@ class SymbolFinder:
                 if exact_match:
                     pattern = pattern_template.format(symbol=re.escape(symbol_name))
                 else:
-                    pattern = pattern_template.format(symbol=f'\\w*{re.escape(symbol_name)}\\w*')
+                    pattern = pattern_template.format(symbol=f"\\w*{re.escape(symbol_name)}\\w*")
 
                 # Get file extension for language
                 file_pattern = self._get_file_pattern_for_language(lang)
 
                 # Search
                 search_results = self.searcher.search_regex(
-                    pattern=pattern,
-                    file_pattern=file_pattern,
-                    max_results=100
+                    pattern=pattern, file_pattern=file_pattern, max_results=100
                 )
 
                 # Mark symbol type
@@ -582,14 +579,20 @@ class SymbolFinder:
         }
         return patterns.get(language, "*")
 
-    def find_function(self, function_name: str, language: Optional[Language] = None) -> List[SearchResult]:
+    def find_function(
+        self, function_name: str, language: Language | None = None
+    ) -> list[SearchResult]:
         """Find function definitions"""
         return self.find_symbol(function_name, SymbolType.FUNCTION, language)
 
-    def find_class(self, class_name: str, language: Optional[Language] = None) -> List[SearchResult]:
+    def find_class(
+        self, class_name: str, language: Language | None = None
+    ) -> list[SearchResult]:
         """Find class definitions"""
         return self.find_symbol(class_name, SymbolType.CLASS, language)
 
-    def find_imports(self, import_name: str, language: Optional[Language] = None) -> List[SearchResult]:
+    def find_imports(
+        self, import_name: str, language: Language | None = None
+    ) -> list[SearchResult]:
         """Find import statements"""
         return self.find_symbol(import_name, SymbolType.IMPORT, language)

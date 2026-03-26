@@ -16,22 +16,22 @@ Features:
 - Clear error messages when search blocks don't match
 """
 
-import re
 import logging
-from typing import List, Tuple, Optional
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
 # Block markers
-SEARCH_BLOCK_START = re.compile(r'^[-]{3,}\s*SEARCH>?$', re.IGNORECASE)
-SEARCH_BLOCK_END = re.compile(r'^[=]{3,}$')
-REPLACE_BLOCK_END = re.compile(r'^[+]{3,}\s*REPLACE>?$', re.IGNORECASE)
+SEARCH_BLOCK_START = re.compile(r"^[-]{3,}\s*SEARCH>?$", re.IGNORECASE)
+SEARCH_BLOCK_END = re.compile(r"^[=]{3,}$")
+REPLACE_BLOCK_END = re.compile(r"^[+]{3,}\s*REPLACE>?$", re.IGNORECASE)
 
 
 @dataclass
 class SearchReplaceBlock:
     """Represents a single SEARCH/REPLACE block"""
+
     search_content: str
     replace_content: str
     search_start_index: int = -1
@@ -40,17 +40,19 @@ class SearchReplaceBlock:
 
 class DiffParseError(Exception):
     """Raised when diff content cannot be parsed"""
+
     pass
 
 
 class SearchBlockNotFoundError(Exception):
     """Raised when a SEARCH block doesn't match the original content"""
+
     def __init__(self, search_content: str, message: str = None):
         self.search_content = search_content
         super().__init__(message or f"SEARCH block not found in file:\n{search_content}")
 
 
-def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchReplaceBlock]:
+def parse_diff_blocks(diff_content: str, is_final: bool = True) -> list[SearchReplaceBlock]:
     """
     Parse SEARCH/REPLACE blocks from diff content.
 
@@ -65,17 +67,17 @@ def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchRe
         DiffParseError: If the diff format is invalid
     """
     blocks = []
-    lines = diff_content.split('\n')
+    lines = diff_content.split("\n")
 
     # Remove partial markers at end if not final
     if not is_final and lines:
         # Check if last line looks like a partial marker
         if lines[-1] and not (
-            SEARCH_BLOCK_START.match(lines[-1]) or
-            SEARCH_BLOCK_END.match(lines[-1]) or
-            REPLACE_BLOCK_END.match(lines[-1])
+            SEARCH_BLOCK_START.match(lines[-1])
+            or SEARCH_BLOCK_END.match(lines[-1])
+            or REPLACE_BLOCK_END.match(lines[-1])
         ):
-            if lines[-1].startswith(('-', '=', '+')):
+            if lines[-1].startswith(("-", "=", "+")):
                 lines.pop()
 
     current_search = ""
@@ -89,8 +91,7 @@ def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchRe
             # If we were already building a block, that's an error
             if in_search or in_replace:
                 raise DiffParseError(
-                    f"Unexpected SEARCH marker at line {i+1}. "
-                    f"Previous block was not completed."
+                    f"Unexpected SEARCH marker at line {i + 1}. Previous block was not completed."
                 )
 
             in_search = True
@@ -102,8 +103,7 @@ def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchRe
         if SEARCH_BLOCK_END.match(line):
             if not in_search:
                 raise DiffParseError(
-                    f"Unexpected === marker at line {i+1}. "
-                    f"No matching SEARCH block."
+                    f"Unexpected === marker at line {i + 1}. No matching SEARCH block."
                 )
 
             in_search = False
@@ -114,21 +114,19 @@ def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchRe
         if REPLACE_BLOCK_END.match(line):
             if not in_replace:
                 raise DiffParseError(
-                    f"Unexpected REPLACE marker at line {i+1}. "
-                    f"No matching === marker."
+                    f"Unexpected REPLACE marker at line {i + 1}. No matching === marker."
                 )
 
             # Complete the block
             # Remove trailing newline from search/replace content
-            if current_search.endswith('\n'):
+            if current_search.endswith("\n"):
                 current_search = current_search[:-1]
-            if current_replace.endswith('\n'):
+            if current_replace.endswith("\n"):
                 current_replace = current_replace[:-1]
 
-            blocks.append(SearchReplaceBlock(
-                search_content=current_search,
-                replace_content=current_replace
-            ))
+            blocks.append(
+                SearchReplaceBlock(search_content=current_search, replace_content=current_replace)
+            )
 
             in_search = False
             in_replace = False
@@ -138,25 +136,21 @@ def parse_diff_blocks(diff_content: str, is_final: bool = True) -> List[SearchRe
 
         # Accumulate content
         if in_search:
-            current_search += line + '\n'
+            current_search += line + "\n"
         elif in_replace:
-            current_replace += line + '\n'
+            current_replace += line + "\n"
 
     # Check for incomplete blocks (only error if is_final)
     if is_final:
         if in_search:
-            raise DiffParseError(
-                "Incomplete SEARCH block: missing === marker"
-            )
+            raise DiffParseError("Incomplete SEARCH block: missing === marker")
         if in_replace:
-            raise DiffParseError(
-                "Incomplete REPLACE block: missing +++ REPLACE marker"
-            )
+            raise DiffParseError("Incomplete REPLACE block: missing +++ REPLACE marker")
 
     return blocks
 
 
-def find_exact_match(original: str, search: str, start_index: int = 0) -> Optional[Tuple[int, int]]:
+def find_exact_match(original: str, search: str, start_index: int = 0) -> tuple[int, int] | None:
     """
     Find exact character-for-character match.
 
@@ -169,7 +163,9 @@ def find_exact_match(original: str, search: str, start_index: int = 0) -> Option
     return None
 
 
-def find_line_trimmed_match(original: str, search: str, start_index: int = 0) -> Optional[Tuple[int, int]]:
+def find_line_trimmed_match(
+    original: str, search: str, start_index: int = 0
+) -> tuple[int, int] | None:
     """
     Find match by comparing lines with trimmed whitespace.
 
@@ -179,8 +175,8 @@ def find_line_trimmed_match(original: str, search: str, start_index: int = 0) ->
     Returns:
         Tuple of (start_index, end_index) or None if not found
     """
-    orig_lines = original.split('\n')
-    search_lines = [line for line in search.split('\n') if line]  # Remove empty trailing
+    orig_lines = original.split("\n")
+    search_lines = [line for line in search.split("\n") if line]  # Remove empty trailing
 
     if not search_lines:
         return None
@@ -210,7 +206,9 @@ def find_line_trimmed_match(original: str, search: str, start_index: int = 0) ->
     return None
 
 
-def find_block_anchor_match(original: str, search: str, start_index: int = 0) -> Optional[Tuple[int, int]]:
+def find_block_anchor_match(
+    original: str, search: str, start_index: int = 0
+) -> tuple[int, int] | None:
     """
     Find match using first and last line as anchors.
 
@@ -221,13 +219,13 @@ def find_block_anchor_match(original: str, search: str, start_index: int = 0) ->
     Returns:
         Tuple of (start_index, end_index) or None if not found
     """
-    search_lines = [line for line in search.split('\n') if line]
+    search_lines = [line for line in search.split("\n") if line]
 
     # Only use this strategy for blocks with 3+ lines
     if len(search_lines) < 3:
         return None
 
-    orig_lines = original.split('\n')
+    orig_lines = original.split("\n")
     first_line = search_lines[0].strip()
     last_line = search_lines[-1].strip()
 
@@ -252,7 +250,7 @@ def find_block_anchor_match(original: str, search: str, start_index: int = 0) ->
 
                 logger.warning(
                     f"Using block-anchor fallback match (first/last line only). "
-                    f"Lines {i+1}-{j+1} matched."
+                    f"Lines {i + 1}-{j + 1} matched."
                 )
                 return (match_start, match_end)
 
@@ -260,9 +258,7 @@ def find_block_anchor_match(original: str, search: str, start_index: int = 0) ->
 
 
 def apply_search_replace_blocks(
-    original_content: str,
-    blocks: List[SearchReplaceBlock],
-    is_final: bool = True
+    original_content: str, blocks: list[SearchReplaceBlock], is_final: bool = True
 ) -> str:
     """
     Apply SEARCH/REPLACE blocks to original content using three-tier matching.
@@ -308,13 +304,17 @@ def apply_search_replace_blocks(
 
             # Try line-trimmed fallback
             if match is None:
-                match = find_line_trimmed_match(original_content, block.search_content, last_processed_index)
+                match = find_line_trimmed_match(
+                    original_content, block.search_content, last_processed_index
+                )
                 if match:
                     logger.info("Using line-trimmed fallback match (whitespace-insensitive)")
 
             # Try block-anchor fallback for larger blocks
             if match is None:
-                match = find_block_anchor_match(original_content, block.search_content, last_processed_index)
+                match = find_block_anchor_match(
+                    original_content, block.search_content, last_processed_index
+                )
 
             # No match found - error
             if match is None:
@@ -336,17 +336,17 @@ def apply_search_replace_blocks(
                     f"- Content has changed since you last read it\n\n"
                     f"**RECOMMENDED FIX:**\n"
                     f"1. Use `search_code` to find the code you want to change\n"
-                    f"   Example: search_code(query=\"your search pattern\")\n"
+                    f'   Example: search_code(query="your search pattern")\n'
                     f"2. The search result will show exact line numbers and content\n"
                     f"3. Copy the EXACT content from search_code into your SEARCH block\n"
                     f"4. Pay careful attention to indentation and whitespace\n\n"
-                    f"Do NOT re-read the file with read_file - use search_code instead!"
+                    f"Do NOT re-read the file with read_file - use search_code instead!",
                 )
 
             block.search_start_index, block.search_end_index = match
 
         # Add content before this match
-        result += original_content[last_processed_index:block.search_start_index]
+        result += original_content[last_processed_index : block.search_start_index]
 
         # Add replacement content
         result += block.replace_content
@@ -362,9 +362,7 @@ def apply_search_replace_blocks(
 
 
 def construct_new_file_content(
-    diff_content: str,
-    original_content: str,
-    is_final: bool = True
+    diff_content: str, original_content: str, is_final: bool = True
 ) -> str:
     """
     Main entry point: construct new file content from SEARCH/REPLACE blocks.

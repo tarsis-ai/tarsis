@@ -4,42 +4,40 @@ Main entry point for Tarsis - AI-powered GitHub issue implementation assistant.
 Uses a recursive agent loop with tool calling for autonomous issue implementation.
 """
 
-import uvicorn
 import asyncio
-import os
 import logging
-from fastapi import FastAPI, Request, HTTPException
-import json
+import os
+from json import JSONDecodeError
+
+from fastapi import FastAPI, HTTPException, Request
 
 # Import agentic components
 from .agent import AgentTask, TaskConfig
+from .context import AppContext
+from .errors import ErrorFormatter
+from .github import GitHubClient, GitHubConfig
 from .llm import create_llm_provider
 from .tools import create_default_tool_executor
-from .github import GitHubClient, GitHubConfig
-from .errors import ErrorFormatter
 
 logger = logging.getLogger(__name__)
 
 
 app = FastAPI(title="Tarsis - AI GitHub Issue Assistant")
 
-# Global GitHub client
-_github_client: GitHubClient = None
 
-
-def get_github_client() -> GitHubClient:
-    """Get or create GitHub client instance."""
-    global _github_client
-
-    if _github_client is None:
-        config = GitHubConfig(
-            token=os.getenv("GITHUB_TOKEN"),
-            repo_owner=os.getenv("GITHUB_REPO_OWNER"),
-            repo_name=os.getenv("GITHUB_REPO_NAME")
-        )
-        _github_client = GitHubClient(config)
-
-    return _github_client
+def _build_app_context() -> AppContext:
+    """Build the shared application context from environment variables."""
+    config = GitHubConfig(
+        token=os.getenv("GITHUB_TOKEN"),
+        repo_owner=os.getenv("GITHUB_REPO_OWNER"),
+        repo_name=os.getenv("GITHUB_REPO_NAME"),
+    )
+    return AppContext(
+        github_client=GitHubClient(config),
+        github_config=config,
+        repo_owner=config.repo_owner,
+        repo_name=config.repo_name,
+    )
 
 
 async def process_issue_with_agent(payload: dict) -> None:
@@ -50,16 +48,17 @@ async def process_issue_with_agent(payload: dict) -> None:
         payload: GitHub webhook payload
     """
     issue_number = payload["issue"]["number"]
-    repo_owner = os.getenv("GITHUB_REPO_OWNER")
-    repo_name = os.getenv("GITHUB_REPO_NAME")
 
-    # Get GitHub client
-    github = get_github_client()
+    # Build per-request application context
+    ctx = _build_app_context()
+    github = ctx.github_client
     await github.connect()
 
     try:
         # Post initial comment
-        await github.post_issue_comment(issue_number, "🤖 Sure! Starting work on the implementation...")
+        await github.post_issue_comment(
+            issue_number, "🤖 Sure! Starting work on the implementation..."
+        )
 
         # Get default branch
         default_branch = await github.get_default_branch()
@@ -67,12 +66,12 @@ async def process_issue_with_agent(payload: dict) -> None:
         # Create task configuration
         task_config = TaskConfig(
             issue_number=issue_number,
-            repo_owner=repo_owner,
-            repo_name=repo_name,
+            repo_owner=ctx.repo_owner,
+            repo_name=ctx.repo_name,
             default_branch=default_branch,
             max_iterations=25,
             max_consecutive_mistakes=3,
-            auto_approve=False  # Could be configured per repo
+            auto_approve=False,  # Could be configured per repo
         )
 
         # Create LLM provider
@@ -82,19 +81,15 @@ async def process_issue_with_agent(payload: dict) -> None:
         api_key = os.getenv("LLM_API_KEY")  # For Anthropic/OpenAI
 
         llm_provider = create_llm_provider(
-            provider_type=provider_type,
-            model_id=model_id,
-            api_key=api_key
+            provider_type=provider_type, model_id=model_id, api_key=api_key
         )
 
         # Create tool executor with all tools
-        tool_executor = create_default_tool_executor()
+        tool_executor = create_default_tool_executor(app_context=ctx)
 
         # Create and execute agent task
         agent = AgentTask(
-            config=task_config,
-            llm_provider=llm_provider,
-            tool_executor=tool_executor
+            config=task_config, llm_provider=llm_provider, tool_executor=tool_executor
         )
 
         # Build initial prompt from issue data
@@ -138,34 +133,36 @@ Start by using the read_issue tool to confirm your understanding."""
 {completion_msg}
 
 **Stats:**
-- Iterations: {result['iterations']}
-- Files modified: {len(result['files_modified'])}
+- Iterations: {result["iterations"]}
+- Files modified: {len(result["files_modified"])}
 """
 
         if pr_url:
             final_comment += f"\n🔗 **Pull Request**: {pr_url}"
 
-        if result['files_modified']:
+        if result["files_modified"]:
             final_comment += "\n\n**Modified files:**\n"
-            for file in result['files_modified']:
+            for file in result["files_modified"]:
                 final_comment += f"- `{file}`\n"
 
         await github.post_issue_comment(issue_number, final_comment)
 
-        logger.info(f"✅ Successfully completed issue #{issue_number}")
+        logger.info(f"Successfully completed issue #{issue_number}")
 
     except Exception as e:
-        logger.error(f"Error processing issue #{issue_number}: {str(e)}", exc_info=True)
+        logger.error(f"Error processing issue #{issue_number}: {e!s}", exc_info=True)
 
         # Determine if we should include technical details
         # Default to False for user-facing messages, but can be enabled via env var
-        include_traceback = os.getenv("ERROR_INCLUDE_TRACEBACK", "false").lower() in ("true", "1", "yes")
+        include_traceback = os.getenv("ERROR_INCLUDE_TRACEBACK", "false").lower() in (
+            "true",
+            "1",
+            "yes",
+        )
 
         # Format error for user-friendly GitHub comment
         error_comment = ErrorFormatter.format_error_for_github(
-            error=e,
-            issue_number=issue_number,
-            include_traceback=include_traceback
+            error=e, issue_number=issue_number, include_traceback=include_traceback
         )
 
         # Post formatted error comment
@@ -177,6 +174,15 @@ Start by using the read_issue tool to confirm your understanding."""
         await github.close()
 
 
+def _handle_task_exception(task: asyncio.Task) -> None:
+    """Log unhandled exceptions from background tasks."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("Unhandled exception in background task", exc_info=exc)
+
+
 @app.post("/webhook")
 async def github_webhook(request: Request):
     """
@@ -186,7 +192,7 @@ async def github_webhook(request: Request):
     """
     try:
         payload = await request.json()
-    except json.JSONDecodeError:
+    except JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid payload")
 
     # Check if this is an issue comment created event
@@ -199,7 +205,8 @@ async def github_webhook(request: Request):
         logger.info(f"/implement command received on issue: {payload['issue']['number']}")
 
         # Process in background
-        asyncio.create_task(process_issue_with_agent(payload))
+        task = asyncio.create_task(process_issue_with_agent(payload))
+        task.add_done_callback(_handle_task_exception)
 
         return {"status": "processing started"}
 
@@ -209,11 +216,7 @@ async def github_webhook(request: Request):
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
-    return {
-        "status": "healthy",
-        "service": "tarsis",
-        "architecture": "agentic"
-    }
+    return {"status": "healthy", "service": "tarsis", "architecture": "agentic"}
 
 
 @app.get("/")
@@ -222,22 +225,24 @@ async def root():
     return {
         "name": "Tarsis",
         "description": "AI-Powered GitHub Issue Implementation Assistant",
-        "version": "v0.1.0",
+        "version": "v0.4.0",
         "architecture": "Recursive agent loop with tool calling",
         "features": [
             "Autonomous issue implementation",
             "Multi-step planning and execution",
             "Tool-based GitHub integration",
             "Local LLM support (Ollama)",
-            "Modular prompt system"
-        ]
+            "Modular prompt system",
+        ],
     }
 
 
 if __name__ == "__main__":
+    import uvicorn
+
     logger.info("""
 ╔══════════════════════════════════════════════════════════════╗
-║                    Tarsis Agent v0.1                         ║
+║                    Tarsis Agent v0.4                         ║
 ║          AI-Powered GitHub Issue Implementation              ║
 ╚══════════════════════════════════════════════════════════════╝
 

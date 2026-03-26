@@ -11,11 +11,10 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 try:
     import git
-    from git import Repo, GitCommandError
+    from git import GitCommandError, Repo
 except ImportError:
     git = None
     Repo = None
@@ -26,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 class CloneError(Exception):
     """Raised when repository cloning fails."""
+
     pass
 
 
@@ -48,8 +48,8 @@ class CloneManager:
         owner: str,
         name: str,
         token: str,
-        task_id: Optional[str] = None,
-        workspace_dir: Optional[str] = None,
+        task_id: str | None = None,
+        workspace_dir: str | None = None,
     ):
         """
         Initialize clone manager for a repository.
@@ -85,14 +85,11 @@ class CloneManager:
 
         # Create task-specific workspace
         self._workspace = self._workspace_base / f"task_{self.task_id}"
-        self._clone_path: Optional[Path] = None
-        self._repo: Optional[Repo] = None
-        self._current_branch: Optional[str] = None
+        self._clone_path: Path | None = None
+        self._repo: Repo | None = None
+        self._current_branch: str | None = None
 
-        logger.info(
-            f"Initialized CloneManager for {owner}/{name} "
-            f"(workspace: {self._workspace})"
-        )
+        logger.info(f"Initialized CloneManager for {owner}/{name} (workspace: {self._workspace})")
 
     @property
     def repo_url(self) -> str:
@@ -126,14 +123,13 @@ class CloneManager:
         """
         if not self.is_cloned():
             raise CloneError(
-                f"Repository {self.owner}/{self.name} is not cloned. "
-                "Call ensure_clone() first."
+                f"Repository {self.owner}/{self.name} is not cloned. Call ensure_clone() first."
             )
         return str(self._clone_path)
 
     async def ensure_clone(
         self,
-        branch: Optional[str] = None,
+        branch: str | None = None,
         shallow: bool = True,
         max_retries: int = 3,
     ) -> str:
@@ -161,7 +157,9 @@ class CloneManager:
                 await self.checkout_branch(branch)
 
             # Pull latest changes from remote
-            logger.info(f"Pulling latest changes from remote for branch: {branch or self._current_branch}")
+            logger.info(
+                f"Pulling latest changes from remote for branch: {branch or self._current_branch}"
+            )
             try:
                 await self.update(branch)
             except CloneError as e:
@@ -182,9 +180,7 @@ class CloneManager:
                 return path
             except Exception as e:
                 last_error = e
-                logger.warning(
-                    f"Clone attempt {attempt}/{max_retries} failed: {e}"
-                )
+                logger.warning(f"Clone attempt {attempt}/{max_retries} failed: {e}")
 
                 # Cleanup failed clone attempt
                 if self._clone_path and self._clone_path.exists():
@@ -194,7 +190,7 @@ class CloneManager:
 
                 # Wait before retry (exponential backoff)
                 if attempt < max_retries:
-                    wait_time = 2 ** attempt  # 2, 4, 8 seconds
+                    wait_time = 2**attempt  # 2, 4, 8 seconds
                     logger.info(f"Waiting {wait_time}s before retry...")
                     await asyncio.sleep(wait_time)
 
@@ -206,7 +202,7 @@ class CloneManager:
 
     async def _clone_repository(
         self,
-        branch: Optional[str],
+        branch: str | None,
         shallow: bool,
     ) -> str:
         """
@@ -296,7 +292,7 @@ class CloneManager:
             # Checkout existing branch
             self._repo.git.checkout(branch)
 
-    async def update(self, branch: Optional[str] = None) -> None:
+    async def update(self, branch: str | None = None) -> None:
         """
         Pull latest changes from remote.
 
@@ -357,6 +353,5 @@ class CloneManager:
         status = "cloned" if self.is_cloned() else "not cloned"
         branch_info = f", branch={self._current_branch}" if self._current_branch else ""
         return (
-            f"CloneManager({self.owner}/{self.name}, "
-            f"task_id={self.task_id}, {status}{branch_info})"
+            f"CloneManager({self.owner}/{self.name}, task_id={self.task_id}, {status}{branch_info})"
         )

@@ -5,15 +5,16 @@ Provides caching functionality to avoid repeated GitHub API calls
 for repository tree information.
 """
 
-import time
-from typing import Dict, Optional, Any
-from dataclasses import dataclass, asdict
 import json
+import time
+from dataclasses import asdict, dataclass
+from typing import Any
 
 
 @dataclass
 class CacheEntry:
     """Cache entry with data and metadata"""
+
     data: Any
     timestamp: float
     commit_sha: str
@@ -23,7 +24,7 @@ class CacheEntry:
         """Check if entry has expired."""
         return (time.time() - self.timestamp) > ttl_seconds
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         """Convert to dictionary."""
         return asdict(self)
 
@@ -46,7 +47,7 @@ class RepositoryCache:
         """
         self.ttl_seconds = ttl_seconds
         self.max_size_bytes = max_size_mb * 1024 * 1024
-        self._cache: Dict[str, CacheEntry] = {}
+        self._cache: dict[str, CacheEntry] = {}
         self._hits = 0
         self._misses = 0
 
@@ -59,8 +60,8 @@ class RepositoryCache:
         try:
             # Convert to JSON string to estimate size
             json_str = json.dumps(data)
-            return len(json_str.encode('utf-8'))
-        except:
+            return len(json_str.encode("utf-8"))
+        except (TypeError, ValueError):
             return 0
 
     def _get_total_size(self) -> int:
@@ -75,10 +76,7 @@ class RepositoryCache:
             return
 
         # Sort by timestamp (oldest first)
-        sorted_entries = sorted(
-            self._cache.items(),
-            key=lambda x: x[1].timestamp
-        )
+        sorted_entries = sorted(self._cache.items(), key=lambda x: x[1].timestamp)
 
         # Remove oldest entries until we have space
         for key, entry in sorted_entries:
@@ -87,13 +85,7 @@ class RepositoryCache:
             current_size -= entry.size_bytes
             del self._cache[key]
 
-    def get(
-        self,
-        owner: str,
-        repo: str,
-        ref: str,
-        commit_sha: str
-    ) -> Optional[Any]:
+    def get(self, owner: str, repo: str, ref: str, commit_sha: str) -> Any | None:
         """
         Get cached data.
 
@@ -128,14 +120,7 @@ class RepositoryCache:
         self._hits += 1
         return entry.data
 
-    def set(
-        self,
-        owner: str,
-        repo: str,
-        ref: str,
-        commit_sha: str,
-        data: Any
-    ):
+    def set(self, owner: str, repo: str, ref: str, commit_sha: str, data: Any):
         """
         Store data in cache.
 
@@ -153,20 +138,10 @@ class RepositoryCache:
         self._evict_if_needed(size)
 
         # Store entry
-        entry = CacheEntry(
-            data=data,
-            timestamp=time.time(),
-            commit_sha=commit_sha,
-            size_bytes=size
-        )
+        entry = CacheEntry(data=data, timestamp=time.time(), commit_sha=commit_sha, size_bytes=size)
         self._cache[key] = entry
 
-    def invalidate(
-        self,
-        owner: str,
-        repo: str,
-        ref: Optional[str] = None
-    ):
+    def invalidate(self, owner: str, repo: str, ref: str | None = None):
         """
         Invalidate cache entries.
 
@@ -179,10 +154,7 @@ class RepositoryCache:
         if ref:
             prefix += f"{ref}/"
 
-        keys_to_delete = [
-            key for key in self._cache.keys()
-            if key.startswith(prefix)
-        ]
+        keys_to_delete = [key for key in self._cache.keys() if key.startswith(prefix)]
 
         for key in keys_to_delete:
             del self._cache[key]
@@ -193,7 +165,7 @@ class RepositoryCache:
         self._hits = 0
         self._misses = 0
 
-    def get_stats(self) -> Dict[str, Any]:
+    def get_stats(self) -> dict[str, Any]:
         """
         Get cache statistics.
 
@@ -211,5 +183,5 @@ class RepositoryCache:
             "size_bytes": self._get_total_size(),
             "size_mb": round(self._get_total_size() / (1024 * 1024), 2),
             "max_size_mb": self.max_size_bytes / (1024 * 1024),
-            "ttl_seconds": self.ttl_seconds
+            "ttl_seconds": self.ttl_seconds,
         }

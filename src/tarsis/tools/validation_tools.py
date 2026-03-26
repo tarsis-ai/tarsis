@@ -4,14 +4,14 @@ Validation tools for the agent.
 Provides tools for running validation (tests, static analysis, linting, syntax checking).
 """
 
-from typing import Any, Dict, Optional
 from pathlib import Path
+from typing import Any
 
-from .base import BaseToolHandler, ToolDefinition, ToolResponse, ToolCategory
-from ..validation.orchestrator import ValidationOrchestrator
 from ..validation.no_tests_handler import NoTestsConfig
+from ..validation.orchestrator import ValidationOrchestrator
 from ..validation.reporter import ValidationReporter
 from ..validation.result_types import ValidationStatus
+from .base import BaseToolHandler, ToolCategory, ToolDefinition, ToolResponse
 
 
 class RunValidationHandler(BaseToolHandler):
@@ -22,7 +22,7 @@ class RunValidationHandler(BaseToolHandler):
     Supports multi-tier fallback when tests are not available.
     """
 
-    def __init__(self, ask_followup_handler: Optional[Any] = None):
+    def __init__(self, ask_followup_handler: Any | None = None):
         """
         Initialize validation tool.
 
@@ -77,26 +77,26 @@ Use this tool to validate your changes and get feedback before submitting.""",
                     "modified_files": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Optional list of files that were modified (for targeted validation)"
+                        "description": "Optional list of files that were modified (for targeted validation)",
                     },
                     "require_tests": {
                         "type": "boolean",
                         "description": "If true, validation fails if no tests exist. Default: false",
-                        "default": False
+                        "default": False,
                     },
                     "no_tests_behavior": {
                         "type": "string",
                         "enum": ["ask", "proceed", "skip", "abort"],
                         "description": "What to do if no tests found. Default: 'ask' (ask the user)",
-                        "default": "ask"
-                    }
+                        "default": "ask",
+                    },
                 },
-                "required": []
+                "required": [],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """
         Execute validation.
 
@@ -109,7 +109,7 @@ Use this tool to validate your changes and get feedback before submitting.""",
         """
         try:
             # Extract parameters
-            modified_files = input_data.get("modified_files", None)
+            modified_files = input_data.get("modified_files")
             require_tests = input_data.get("require_tests", False)
             no_tests_behavior = input_data.get("no_tests_behavior", "ask")
 
@@ -148,15 +148,15 @@ You can proceed to create a pull request."""
                         "tier_used": "none",
                         "passed": True,
                         "has_failures": False,
-                        "requires_local_clone": True
-                    }
+                        "requires_local_clone": True,
+                    },
                 )
 
             # Configure no-tests behavior
             no_tests_config = NoTestsConfig(
                 default_behavior=no_tests_behavior,
                 allow_user_override=True,
-                suggest_test_creation=True
+                suggest_test_creation=True,
             )
 
             # Create async callback for asking user questions
@@ -165,27 +165,22 @@ You can proceed to create a pull request."""
                 if self.ask_followup_handler:
                     # Call the ask_followup_question tool
                     response = await self.ask_followup_handler.execute(
-                        input_data=question_data,
-                        context=context
+                        input_data=question_data, context=context
                     )
                     # Extract the answer from response
                     # The response is a ToolResponse, get the result
-                    if response.success and response.result:
-                        return response.result
+                    if response.content:
+                        return response.content if isinstance(response.content, str) else str(response.content)
                     return "proceed"  # Default
                 return "proceed"  # Default if no handler
 
             # Create orchestrator
             orchestrator = ValidationOrchestrator(
-                repo_path=repo_path,
-                no_tests_config=no_tests_config,
-                ask_followup_callback=ask_user
+                repo_path=repo_path, no_tests_config=no_tests_config, ask_followup_callback=ask_user
             )
 
             # Run validation
-            validation_result = await orchestrator.validate(
-                modified_files=modified_files
-            )
+            validation_result = await orchestrator.validate(modified_files=modified_files)
 
             # Check if we should fail due to no tests
             if require_tests and validation_result.tier_used.value != "tests":
@@ -211,12 +206,14 @@ You can proceed to create a pull request."""
                     "pr_comment": pr_comment,
                     "user_decision": validation_result.user_decision,
                     "test_result": self._serialize_test_result(validation_result),
-                    "failure_summary": validation_result.get_failure_summary() if validation_result.has_failures else None
-                }
+                    "failure_summary": validation_result.get_failure_summary()
+                    if validation_result.has_failures
+                    else None,
+                },
             )
 
         except Exception as e:
-            error_msg = f"Failed to run validation: {str(e)}\nError type: {type(e).__name__}"
+            error_msg = f"Failed to run validation: {e!s}\nError type: {type(e).__name__}"
             return self._error_response(Exception(error_msg))
 
     async def _get_repo_path(self, context: Any) -> str:
@@ -240,12 +237,13 @@ You can proceed to create a pull request."""
                 # Ensure clone exists and checkout correct branch
                 repo_path = await context.clone_manager.ensure_clone(
                     branch=branch,
-                    shallow=True  # Shallow clone is sufficient for validation
+                    shallow=True,  # Shallow clone is sufficient for validation
                 )
                 return repo_path
             except Exception as e:
                 # Clone failed - log but continue to fallback
                 import logging
+
                 logger = logging.getLogger(__name__)
                 logger.warning(f"Failed to clone repository: {e}")
                 # Fall through to other methods
@@ -289,7 +287,7 @@ You can proceed to create a pull request."""
 
         return True
 
-    def _serialize_test_result(self, validation_result) -> Optional[Dict]:
+    def _serialize_test_result(self, validation_result) -> dict | None:
         """
         Serialize test result for metadata.
 
@@ -317,8 +315,8 @@ You can proceed to create a pull request."""
                     "test_name": f.test_name,
                     "error_message": f.error_message,
                     "file_path": f.file_path,
-                    "line_number": f.line_number
+                    "line_number": f.line_number,
                 }
                 for f in test_result.failures[:5]  # Limit to first 5
-            ]
+            ],
         }

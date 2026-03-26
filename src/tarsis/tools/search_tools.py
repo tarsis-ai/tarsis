@@ -6,27 +6,18 @@ find symbols (functions, classes), and perform advanced pattern matching.
 """
 
 import os
-from typing import Dict, Any, Optional
-from pathlib import Path
-import tempfile
-
-from .base import BaseToolHandler, ToolDefinition, ToolResponse, ToolCategory
-from ..repository import (
-    CodeSearcher,
-    SymbolFinder,
-    SearchOptions,
-    SearchType,
-    SymbolType,
-    Language
-)
-from ..github import GitHubClient, GitHubConfig
 import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
 
+from ..repository import CodeSearcher, Language, SearchOptions, SearchType, SymbolFinder, SymbolType
+from .base import BaseToolHandler, ToolCategory, ToolDefinition, ToolResponse
 
 # Global instances (DEPRECATED - kept for backward compatibility)
-_code_searcher: Optional[CodeSearcher] = None
-_symbol_finder: Optional[SymbolFinder] = None
-_repo_clone_path: Optional[str] = None
+_code_searcher: CodeSearcher | None = None
+_symbol_finder: SymbolFinder | None = None
+_repo_clone_path: str | None = None
 
 
 def _get_or_clone_repository() -> str:
@@ -69,7 +60,7 @@ def _get_or_clone_repository() -> str:
             ["git", "clone", "--depth", "1", repo_url, clone_path],
             check=True,
             capture_output=True,
-            timeout=300  # 5 minute timeout
+            timeout=300,  # 5 minute timeout
         )
         _repo_clone_path = clone_path
         return clone_path
@@ -131,6 +122,7 @@ async def _get_repo_path_from_context(context: Any) -> str:
         except Exception as e:
             # Clone failed - fall through to deprecated method
             import logging
+
             logger = logging.getLogger(__name__)
             logger.warning(f"Failed to use clone manager: {e}, falling back to legacy method")
 
@@ -163,39 +155,39 @@ class SearchCodeHandler(BaseToolHandler):
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Text or pattern to search for in file contents"
+                        "description": "Text or pattern to search for in file contents",
                     },
                     "regex": {
                         "type": "boolean",
                         "description": "Whether to treat query as a regex pattern (default: false)",
-                        "default": False
+                        "default": False,
                     },
                     "case_sensitive": {
                         "type": "boolean",
                         "description": "Whether search should be case-sensitive (default: false)",
-                        "default": False
+                        "default": False,
                     },
                     "file_pattern": {
                         "type": "string",
-                        "description": "Filter by file pattern (e.g., '*.py', '*.{js,ts}'). Leave empty for all files."
+                        "description": "Filter by file pattern (e.g., '*.py', '*.{js,ts}'). Leave empty for all files.",
                     },
                     "context_lines": {
                         "type": "integer",
                         "description": "Number of context lines to show before/after match (default: 2)",
-                        "default": 2
+                        "default": 2,
                     },
                     "max_results": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 30)",
-                        "default": 30
-                    }
+                        "default": 30,
+                    },
                 },
-                "required": ["query"]
+                "required": ["query"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Search code"""
         try:
             query = input_data["query"]
@@ -219,7 +211,7 @@ class SearchCodeHandler(BaseToolHandler):
                 file_pattern=file_pattern,
                 context_lines=context_lines,
                 max_results=max_results,
-                sort_by="relevance"
+                sort_by="relevance",
             )
 
             # Execute search
@@ -227,8 +219,7 @@ class SearchCodeHandler(BaseToolHandler):
 
             if not results:
                 return self._success_response(
-                    f"No matches found for: {query}",
-                    metadata={"count": 0, "query": query}
+                    f"No matches found for: {query}", metadata={"count": 0, "query": query}
                 )
 
             # Format results
@@ -262,8 +253,8 @@ class SearchCodeHandler(BaseToolHandler):
                     "count": len(results),
                     "query": query,
                     "is_regex": is_regex,
-                    "files": list(set(r.file_path for r in results))
-                }
+                    "files": list(set(r.file_path for r in results)),
+                },
             )
 
         except Exception as e:
@@ -295,35 +286,43 @@ class FindSymbolHandler(BaseToolHandler):
                 "properties": {
                     "symbol_name": {
                         "type": "string",
-                        "description": "Name of the symbol to find (e.g., 'login', 'UserClass', 'calculate_total')"
+                        "description": "Name of the symbol to find (e.g., 'login', 'UserClass', 'calculate_total')",
                     },
                     "symbol_type": {
                         "type": "string",
                         "enum": ["function", "class", "method", "interface", "type"],
-                        "description": "Type of symbol to search for. Leave empty to search all types."
+                        "description": "Type of symbol to search for. Leave empty to search all types.",
                     },
                     "language": {
                         "type": "string",
-                        "enum": ["python", "javascript", "typescript", "go", "java", "rust", "csharp"],
-                        "description": "Programming language to search in. Leave empty to search all languages."
+                        "enum": [
+                            "python",
+                            "javascript",
+                            "typescript",
+                            "go",
+                            "java",
+                            "rust",
+                            "csharp",
+                        ],
+                        "description": "Programming language to search in. Leave empty to search all languages.",
                     },
                     "exact_match": {
                         "type": "boolean",
                         "description": "Whether to match exact symbol name only (default: true)",
-                        "default": True
+                        "default": True,
                     },
                     "max_results": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 20)",
-                        "default": 20
-                    }
+                        "default": 20,
+                    },
                 },
-                "required": ["symbol_name"]
+                "required": ["symbol_name"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Find symbol"""
         try:
             symbol_name = input_data["symbol_name"]
@@ -348,9 +347,7 @@ class FindSymbolHandler(BaseToolHandler):
                 try:
                     language = Language(language_str.upper())
                 except ValueError:
-                    return self._error_response(
-                        ValueError(f"Invalid language: {language_str}")
-                    )
+                    return self._error_response(ValueError(f"Invalid language: {language_str}"))
 
             # Get repository path (using clone manager if available)
             repo_path = await _get_repo_path_from_context(context)
@@ -364,7 +361,7 @@ class FindSymbolHandler(BaseToolHandler):
                 symbol_name=symbol_name,
                 symbol_type=symbol_type,
                 language=language,
-                exact_match=exact_match
+                exact_match=exact_match,
             )
 
             # Limit results
@@ -379,13 +376,11 @@ class FindSymbolHandler(BaseToolHandler):
 
                 return self._success_response(
                     f"No symbol definitions found for: {search_desc}",
-                    metadata={"count": 0, "symbol_name": symbol_name}
+                    metadata={"count": 0, "symbol_name": symbol_name},
                 )
 
             # Format results
-            result_lines = [
-                f"Found {len(results)} definition(s) for '{symbol_name}':\n"
-            ]
+            result_lines = [f"Found {len(results)} definition(s) for '{symbol_name}':\n"]
 
             for i, result in enumerate(results, 1):
                 symbol_info = f"{result.symbol_type.value}" if result.symbol_type else "symbol"
@@ -394,7 +389,7 @@ class FindSymbolHandler(BaseToolHandler):
                 )
                 result_lines.append(f"   Language: {result.language.value}")
                 result_lines.append(f"   Relevance: {result.relevance_score:.2f}")
-                result_lines.append(f"   Definition:")
+                result_lines.append("   Definition:")
 
                 # Show context before
                 if result.context_before:
@@ -417,8 +412,8 @@ class FindSymbolHandler(BaseToolHandler):
                     "count": len(results),
                     "symbol_name": symbol_name,
                     "symbol_type": symbol_type.value if symbol_type else None,
-                    "files": list(set(r.file_path for r in results))
-                }
+                    "files": list(set(r.file_path for r in results)),
+                },
             )
 
         except Exception as e:
@@ -451,39 +446,39 @@ class GrepPatternHandler(BaseToolHandler):
                 "properties": {
                     "pattern": {
                         "type": "string",
-                        "description": "Regex pattern to search for (supports full regex syntax)"
+                        "description": "Regex pattern to search for (supports full regex syntax)",
                     },
                     "file_pattern": {
                         "type": "string",
-                        "description": "Filter by file pattern (e.g., '*.py', '*.{js,ts}')"
+                        "description": "Filter by file pattern (e.g., '*.py', '*.{js,ts}')",
                     },
                     "exclude_pattern": {
                         "type": "string",
-                        "description": "Exclude files matching this pattern (e.g., '*test*', '*.min.js')"
+                        "description": "Exclude files matching this pattern (e.g., '*test*', '*.min.js')",
                     },
                     "context_lines": {
                         "type": "integer",
                         "description": "Number of context lines to show (default: 2)",
-                        "default": 2
+                        "default": 2,
                     },
                     "max_results": {
                         "type": "integer",
                         "description": "Maximum number of results (default: 30)",
-                        "default": 30
+                        "default": 30,
                     },
                     "sort_by": {
                         "type": "string",
                         "enum": ["relevance", "file_path", "line_number"],
                         "description": "How to sort results (default: relevance)",
-                        "default": "relevance"
-                    }
+                        "default": "relevance",
+                    },
                 },
-                "required": ["pattern"]
+                "required": ["pattern"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Grep pattern"""
         try:
             pattern = input_data["pattern"]
@@ -508,7 +503,7 @@ class GrepPatternHandler(BaseToolHandler):
                 exclude_pattern=exclude_pattern,
                 context_lines=context_lines,
                 max_results=max_results,
-                sort_by=sort_by
+                sort_by=sort_by,
             )
 
             # Execute search
@@ -517,13 +512,11 @@ class GrepPatternHandler(BaseToolHandler):
             if not results:
                 return self._success_response(
                     f"No matches found for pattern: {pattern}",
-                    metadata={"count": 0, "pattern": pattern}
+                    metadata={"count": 0, "pattern": pattern},
                 )
 
             # Format results
-            result_lines = [
-                f"Found {len(results)} matches for pattern '{pattern}':\n"
-            ]
+            result_lines = [f"Found {len(results)} matches for pattern '{pattern}':\n"]
 
             for i, result in enumerate(results, 1):
                 result_lines.append(f"\n{i}. {result.file_path}:{result.line_number}")
@@ -554,8 +547,8 @@ class GrepPatternHandler(BaseToolHandler):
                     "count": len(results),
                     "pattern": pattern,
                     "files": files,
-                    "sort_by": sort_by
-                }
+                    "sort_by": sort_by,
+                },
             )
 
         except Exception as e:

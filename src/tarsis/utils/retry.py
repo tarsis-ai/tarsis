@@ -4,22 +4,24 @@ Retry utility with exponential backoff for handling transient failures.
 Provides decorator and configuration for automatic retry logic.
 """
 
-import os
 import asyncio
 import logging
+import os
 import random
-from functools import wraps
-from typing import Callable, TypeVar, Optional, Tuple, Type
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import wraps
+from typing import TypeVar
 
 logger = logging.getLogger(__name__)
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 
 @dataclass
 class RetryConfig:
     """Configuration for retry behavior"""
+
     max_retries: int = 3
     base_delay: float = 1.0
     max_delay: float = 60.0
@@ -29,11 +31,9 @@ class RetryConfig:
 
 # Exceptions that should be retried
 RETRYABLE_EXCEPTIONS = (
-    # Network errors
     ConnectionError,
     TimeoutError,
-    # HTTP client errors (from httpx)
-    Exception,  # We'll check the message for specific errors
+    OSError,  # Covers network-level errors (socket, DNS, etc.)
 )
 
 # HTTP status codes that should be retried
@@ -77,7 +77,7 @@ def is_retryable_error(error: Exception) -> bool:
             return True
 
     # Check error type
-    if isinstance(error, (ConnectionError, TimeoutError)):
+    if isinstance(error, RETRYABLE_EXCEPTIONS):
         return True
 
     # Check for network-related error messages
@@ -94,11 +94,7 @@ def is_retryable_error(error: Exception) -> bool:
 
 
 def calculate_delay(
-    attempt: int,
-    base_delay: float,
-    exponential_base: float,
-    max_delay: float,
-    jitter: bool
+    attempt: int, base_delay: float, exponential_base: float, max_delay: float, jitter: bool
 ) -> float:
     """
     Calculate delay for retry attempt with exponential backoff.
@@ -114,7 +110,7 @@ def calculate_delay(
         Delay in seconds
     """
     # Calculate exponential delay
-    delay = min(base_delay * (exponential_base ** attempt), max_delay)
+    delay = min(base_delay * (exponential_base**attempt), max_delay)
 
     # Apply jitter to delay
     if jitter:
@@ -124,11 +120,11 @@ def calculate_delay(
 
 
 def retry_with_backoff(
-    max_retries: Optional[int] = None,
-    base_delay: Optional[float] = None,
-    max_delay: Optional[float] = None,
-    exponential_base: Optional[float] = None,
-    jitter: bool = True
+    max_retries: int | None = None,
+    base_delay: float | None = None,
+    max_delay: float | None = None,
+    exponential_base: float | None = None,
+    jitter: bool = True,
 ):
     """
     Decorator for retrying async functions with exponential backoff.
@@ -194,11 +190,7 @@ def retry_with_backoff(
 
                     # Calculate delay
                     delay = calculate_delay(
-                        attempt,
-                        base_delay,
-                        exponential_base,
-                        max_delay,
-                        jitter
+                        attempt, base_delay, exponential_base, max_delay, jitter
                     )
 
                     logger.warning(
