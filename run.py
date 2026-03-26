@@ -32,7 +32,8 @@ Please make sure you have activated your virtual environment and installed depen
     venv\\Scripts\\activate  # Windows
 
     # Install dependencies
-    pip install -r requirements.txt
+    uv pip install -e ".[all,dev]"
+    # or: pip install -e ".[all,dev]"
 
 Then try running again:
     python run.py

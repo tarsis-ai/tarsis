@@ -12,10 +12,9 @@ while maintaining git history clarity.
 
 import logging
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Set
-from pathlib import Path
 from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
 
 from .conventional import CommitType, detect_commit_type_from_files, detect_scope_from_files
 from .message_generator import FileChange
@@ -32,10 +31,10 @@ class CommitGroup:
     based on semantic relationships, commit type, or other grouping criteria.
     """
 
-    files: List[FileChange]
+    files: list[FileChange]
     commit_type: CommitType
-    scope: Optional[str] = None
-    description_hint: Optional[str] = None  # Suggested description
+    scope: str | None = None
+    description_hint: str | None = None  # Suggested description
 
     @property
     def file_count(self) -> int:
@@ -58,13 +57,15 @@ class CommitGroup:
         return self.total_additions + self.total_deletions
 
     @property
-    def file_paths(self) -> List[str]:
+    def file_paths(self) -> list[str]:
         """List of all file paths in this group."""
         return [f.path for f in self.files]
 
     def __str__(self) -> str:
         """String representation for debugging."""
-        return f"CommitGroup({self.commit_type.value}, {self.file_count} files, {self.total_loc} LOC)"
+        return (
+            f"CommitGroup({self.commit_type.value}, {self.file_count} files, {self.total_loc} LOC)"
+        )
 
 
 class GroupingStrategy(ABC):
@@ -78,7 +79,7 @@ class GroupingStrategy(ABC):
     """
 
     @abstractmethod
-    def group(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group(self, files: list[FileChange]) -> list[CommitGroup]:
         """
         Group files into logical commits.
 
@@ -90,7 +91,7 @@ class GroupingStrategy(ABC):
         """
         pass
 
-    def refine(self, groups: List[CommitGroup]) -> List[CommitGroup]:
+    def refine(self, groups: list[CommitGroup]) -> list[CommitGroup]:
         """
         Refine existing groups (used for multi-stage grouping).
 
@@ -132,7 +133,7 @@ class TypeBasedGrouping(GroupingStrategy):
         self.min_files_per_group = min_files_per_group
         self.merge_threshold = merge_threshold
 
-    def group(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group(self, files: list[FileChange]) -> list[CommitGroup]:
         """Group files by commit type with smart merging."""
         if not files:
             return []
@@ -149,7 +150,7 @@ class TypeBasedGrouping(GroupingStrategy):
                 files=file_list,
                 commit_type=commit_type,
                 scope=scope,
-                description_hint=self._generate_description_hint(commit_type, file_list)
+                description_hint=self._generate_description_hint(commit_type, file_list),
             )
             commit_groups.append(group)
 
@@ -157,15 +158,17 @@ class TypeBasedGrouping(GroupingStrategy):
         if len(commit_groups) > 1:
             commit_groups = self._merge_small_groups(commit_groups)
 
-        logger.info(f"TypeBasedGrouping: Created {len(commit_groups)} groups from {len(files)} files")
+        logger.info(
+            f"TypeBasedGrouping: Created {len(commit_groups)} groups from {len(files)} files"
+        )
         for i, group in enumerate(commit_groups):
-            logger.debug(f"  Group {i+1}: {group}")
+            logger.debug(f"  Group {i + 1}: {group}")
 
         return commit_groups
 
-    def _group_by_type(self, files: List[FileChange]) -> Dict[CommitType, List[FileChange]]:
+    def _group_by_type(self, files: list[FileChange]) -> dict[CommitType, list[FileChange]]:
         """Group files by their detected commit type."""
-        groups: Dict[CommitType, List[FileChange]] = defaultdict(list)
+        groups: dict[CommitType, list[FileChange]] = defaultdict(list)
 
         for file_change in files:
             # Detect type using existing infrastructure
@@ -186,7 +189,7 @@ class TypeBasedGrouping(GroupingStrategy):
 
         return dict(groups)
 
-    def _generate_description_hint(self, commit_type: CommitType, files: List[FileChange]) -> str:
+    def _generate_description_hint(self, commit_type: CommitType, files: list[FileChange]) -> str:
         """Generate suggested description based on files."""
         if len(files) == 1:
             file_name = Path(files[0].path).name
@@ -206,7 +209,7 @@ class TypeBasedGrouping(GroupingStrategy):
             else:
                 return f"update {len(files)} files"
 
-    def _merge_small_groups(self, groups: List[CommitGroup]) -> List[CommitGroup]:
+    def _merge_small_groups(self, groups: list[CommitGroup]) -> list[CommitGroup]:
         """
         Merge small groups with related types.
 
@@ -250,14 +253,19 @@ class TypeBasedGrouping(GroupingStrategy):
                 if small_group.commit_type in pair:
                     # Find another small group in this pair
                     for other_group in result_groups:
-                        if other_group.commit_type in pair and other_group.commit_type != small_group.commit_type:
+                        if (
+                            other_group.commit_type in pair
+                            and other_group.commit_type != small_group.commit_type
+                        ):
                             # Merge into this group
                             other_group.files.extend(small_group.files)
                             # Update scope to cover both
                             combined_paths = [f.path for f in other_group.files]
                             other_group.scope = detect_scope_from_files(combined_paths)
                             merged = True
-                            logger.debug(f"Merged {small_group.commit_type.value} into {other_group.commit_type.value}")
+                            logger.debug(
+                                f"Merged {small_group.commit_type.value} into {other_group.commit_type.value}"
+                            )
                             break
 
                 if merged:
@@ -299,27 +307,24 @@ class DependencyAwareGrouping(GroupingStrategy):
         CommitType.REVERT: 9,
     }
 
-    def group(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group(self, files: list[FileChange]) -> list[CommitGroup]:
         """
         This strategy doesn't create groups, only orders them.
         Use refine() instead.
         """
         raise NotImplementedError("DependencyAwareGrouping should use refine(), not group()")
 
-    def refine(self, groups: List[CommitGroup]) -> List[CommitGroup]:
+    def refine(self, groups: list[CommitGroup]) -> list[CommitGroup]:
         """Order groups by dependency priority."""
         if len(groups) <= 1:
             return groups
 
         # Sort by priority
-        sorted_groups = sorted(
-            groups,
-            key=lambda g: self.PRIORITY_MAP.get(g.commit_type, 99)
-        )
+        sorted_groups = sorted(groups, key=lambda g: self.PRIORITY_MAP.get(g.commit_type, 99))
 
         logger.info("DependencyAwareGrouping: Ordered groups by priority")
         for i, group in enumerate(sorted_groups):
-            logger.debug(f"  {i+1}. {group.commit_type.value} ({group.file_count} files)")
+            logger.debug(f"  {i + 1}. {group.commit_type.value} ({group.file_count} files)")
 
         return sorted_groups
 
@@ -345,14 +350,14 @@ class SizeBasedGrouping(GroupingStrategy):
         self.max_files = max_files
         self.max_loc = max_loc
 
-    def group(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group(self, files: list[FileChange]) -> list[CommitGroup]:
         """
         This strategy doesn't create groups, only splits them.
         Use refine() instead.
         """
         raise NotImplementedError("SizeBasedGrouping should use refine(), not group()")
 
-    def refine(self, groups: List[CommitGroup]) -> List[CommitGroup]:
+    def refine(self, groups: list[CommitGroup]) -> list[CommitGroup]:
         """Split large groups into smaller chunks."""
         result_groups = []
 
@@ -370,14 +375,14 @@ class SizeBasedGrouping(GroupingStrategy):
         """Determine if group should be split."""
         return group.file_count > self.max_files or group.total_loc > self.max_loc
 
-    def _split_group(self, group: CommitGroup) -> List[CommitGroup]:
+    def _split_group(self, group: CommitGroup) -> list[CommitGroup]:
         """
         Split a large group into smaller groups.
 
         Strategy: Group by directory to maintain locality
         """
         # Group files by directory
-        by_dir: Dict[Path, List[FileChange]] = defaultdict(list)
+        by_dir: dict[Path, list[FileChange]] = defaultdict(list)
         for file in group.files:
             dir_path = Path(file.path).parent
             by_dir[dir_path].append(file)
@@ -392,8 +397,8 @@ class SizeBasedGrouping(GroupingStrategy):
 
             # If adding this directory exceeds limits and we have files, flush current batch
             if current_batch and (
-                len(current_batch) + len(dir_files) > self.max_files or
-                current_loc + dir_loc > self.max_loc
+                len(current_batch) + len(dir_files) > self.max_files
+                or current_loc + dir_loc > self.max_loc
             ):
                 sub_groups.append(self._create_sub_group(current_batch, group))
                 current_batch = []
@@ -408,7 +413,7 @@ class SizeBasedGrouping(GroupingStrategy):
 
         return sub_groups if sub_groups else [group]
 
-    def _create_sub_group(self, files: List[FileChange], parent_group: CommitGroup) -> CommitGroup:
+    def _create_sub_group(self, files: list[FileChange], parent_group: CommitGroup) -> CommitGroup:
         """Create a sub-group from split files."""
         scope = detect_scope_from_files([f.path for f in files])
 
@@ -416,7 +421,9 @@ class SizeBasedGrouping(GroupingStrategy):
             files=files,
             commit_type=parent_group.commit_type,
             scope=scope or parent_group.scope,
-            description_hint=f"update {len(files)} files" if len(files) > 1 else f"update {files[0].path}"
+            description_hint=f"update {len(files)} files"
+            if len(files) > 1
+            else f"update {files[0].path}",
         )
 
 
@@ -430,7 +437,7 @@ class SingleCommitGrouping(GroupingStrategy):
     - Emergency mode (quick fix needed)
     """
 
-    def group(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group(self, files: list[FileChange]) -> list[CommitGroup]:
         """Create a single group containing all files."""
         if not files:
             return []
@@ -444,7 +451,7 @@ class SingleCommitGrouping(GroupingStrategy):
             files=files,
             commit_type=commit_type,
             scope=scope,
-            description_hint=f"update {len(files)} files"
+            description_hint=f"update {len(files)} files",
         )
 
         logger.info(f"SingleCommitGrouping: Created 1 group from {len(files)} files")
@@ -465,8 +472,8 @@ class CommitGrouper:
     def __init__(
         self,
         grouping_strategy: GroupingStrategy,
-        refinement_strategies: Optional[List[GroupingStrategy]] = None,
-        max_groups: int = 5
+        refinement_strategies: list[GroupingStrategy] | None = None,
+        max_groups: int = 5,
     ):
         """
         Initialize commit grouper.
@@ -480,7 +487,7 @@ class CommitGrouper:
         self.refinement_strategies = refinement_strategies or []
         self.max_groups = max_groups
 
-    def group_and_order(self, files: List[FileChange]) -> List[CommitGroup]:
+    def group_and_order(self, files: list[FileChange]) -> list[CommitGroup]:
         """
         Group files and apply refinements.
 
@@ -517,7 +524,9 @@ class CommitGrouper:
 
         return groups
 
-    def _consolidate_to_limit(self, groups: List[CommitGroup], max_groups: int) -> List[CommitGroup]:
+    def _consolidate_to_limit(
+        self, groups: list[CommitGroup], max_groups: int
+    ) -> list[CommitGroup]:
         """
         Merge smallest groups until we're at or below the limit.
 
@@ -539,18 +548,20 @@ class CommitGrouper:
                 files=merged_files,
                 commit_type=smallest.commit_type,  # Use first group's type
                 scope=merged_scope,
-                description_hint=f"update {len(merged_files)} files"
+                description_hint=f"update {len(merged_files)} files",
             )
 
             # Replace in list
             groups = [g for g in groups if g not in (smallest, second_smallest)]
             groups.append(merged_group)
 
-            logger.debug(f"Merged {smallest.commit_type.value} + {second_smallest.commit_type.value}")
+            logger.debug(
+                f"Merged {smallest.commit_type.value} + {second_smallest.commit_type.value}"
+            )
 
         return groups
 
-    def _validate_groups(self, groups: List[CommitGroup], original_files: List[FileChange]) -> None:
+    def _validate_groups(self, groups: list[CommitGroup], original_files: list[FileChange]) -> None:
         """
         Validate grouping results.
 
@@ -576,15 +587,11 @@ class CommitGrouper:
         if grouped_files != original_paths:
             missing = original_paths - grouped_files
             extra = grouped_files - original_paths
-            raise ValueError(
-                f"Grouping validation failed. Missing: {missing}, Extra: {extra}"
-            )
+            raise ValueError(f"Grouping validation failed. Missing: {missing}, Extra: {extra}")
 
 
 def should_use_multi_commit(
-    files: List[FileChange],
-    min_files: int = 5,
-    force_single: bool = False
+    files: list[FileChange], min_files: int = 5, force_single: bool = False
 ) -> bool:
     """
     Determine if multi-commit grouping should be used.
@@ -616,5 +623,7 @@ def should_use_multi_commit(
         logger.info(f"All {len(files)} files are same type, single commit recommended")
         return False
 
-    logger.info(f"{len(files)} files with {len(types_detected)} different types, multi-commit recommended")
+    logger.info(
+        f"{len(files)} files with {len(types_detected)} different types, multi-commit recommended"
+    )
     return True

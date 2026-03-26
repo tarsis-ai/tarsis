@@ -4,9 +4,15 @@ ToolExecutor - Coordinates tool execution using the coordinator pattern.
 This module manages tool registration, lookup, and execution.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Dict, List, Any, Optional
-from .base import IToolHandler, ToolDefinition, ToolResponse, ToolCategory
+from typing import TYPE_CHECKING, Any
+
+from .base import IToolHandler, ToolCategory, ToolContext, ToolDefinition, ToolResponse
+
+if TYPE_CHECKING:
+    from ..agent.types import ToolUse
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +29,8 @@ class ToolExecutor:
     """
 
     def __init__(self):
-        self._handlers: Dict[str, IToolHandler] = {}
-        self._handlers_by_category: Dict[ToolCategory, List[IToolHandler]] = {
+        self._handlers: dict[str, IToolHandler] = {}
+        self._handlers_by_category: dict[ToolCategory, list[IToolHandler]] = {
             category: [] for category in ToolCategory
         }
 
@@ -45,12 +51,14 @@ class ToolExecutor:
         self._handlers_by_category[handler.category].append(handler)
         logger.debug(f"Registered tool: {handler.name} (category: {handler.category.value})")
 
-    def register_multiple(self, handlers: List[IToolHandler]) -> None:
+    def register_multiple(self, handlers: list[IToolHandler]) -> None:
         """Register multiple tool handlers at once"""
         for handler in handlers:
             self.register(handler)
 
-    def get_tool_definitions(self, categories: Optional[List[ToolCategory]] = None) -> List[ToolDefinition]:
+    def get_tool_definitions(
+        self, categories: list[ToolCategory] | None = None
+    ) -> list[ToolDefinition]:
         """
         Get tool definitions for the LLM.
 
@@ -72,7 +80,9 @@ class ToolExecutor:
 
         return definitions
 
-    def get_tool_definitions_for_llm(self, categories: Optional[List[ToolCategory]] = None) -> List[Dict[str, Any]]:
+    def get_tool_definitions_for_llm(
+        self, categories: list[ToolCategory] | None = None
+    ) -> list[dict[str, Any]]:
         """
         Get tool definitions formatted for LLM API (Anthropic format).
 
@@ -80,15 +90,11 @@ class ToolExecutor:
         """
         definitions = self.get_tool_definitions(categories)
         return [
-            {
-                "name": tool.name,
-                "description": tool.description,
-                "input_schema": tool.input_schema
-            }
+            {"name": tool.name, "description": tool.description, "input_schema": tool.input_schema}
             for tool in definitions
         ]
 
-    async def execute(self, tool_use: Any, context: Any) -> ToolResponse:
+    async def execute(self, tool_use: ToolUse, context: ToolContext | None = None) -> ToolResponse:
         """
         Execute a tool by routing to the appropriate handler.
 
@@ -122,7 +128,7 @@ class ToolExecutor:
             handler.validate_input(tool_input)
         except Exception as e:
             logger.error(f"Tool input validation failed for {tool_name}: {e}")
-            raise ValueError(f"Invalid input for tool '{tool_name}': {str(e)}")
+            raise ValueError(f"Invalid input for tool '{tool_name}': {e!s}")
 
         # Execute tool
         try:
@@ -134,25 +140,29 @@ class ToolExecutor:
             else:
                 # Log success with truncated content for readability
                 content_str = str(result.content)
-                content_preview = content_str[:200] + "..." if len(content_str) > 200 else content_str
-                logger.debug(f"Tool {tool_name} completed successfully. Result preview: {content_preview}")
+                content_preview = (
+                    content_str[:200] + "..." if len(content_str) > 200 else content_str
+                )
+                logger.debug(
+                    f"Tool {tool_name} completed successfully. Result preview: {content_preview}"
+                )
 
             return result
         except Exception as e:
             # Log detailed error
             logger.error(f"Tool {tool_name} execution failed: {e}", exc_info=True)
-            error_msg = f"Tool '{tool_name}' execution failed: {str(e)}"
+            error_msg = f"Tool '{tool_name}' execution failed: {e!s}"
             raise Exception(error_msg) from e
 
     def has_tool(self, tool_name: str) -> bool:
         """Check if a tool is registered"""
         return tool_name in self._handlers
 
-    def get_tool_names(self) -> List[str]:
+    def get_tool_names(self) -> list[str]:
         """Get list of all registered tool names"""
         return list(self._handlers.keys())
 
-    def get_tools_by_category(self, category: ToolCategory) -> List[IToolHandler]:
+    def get_tools_by_category(self, category: ToolCategory) -> list[IToolHandler]:
         """Get all tools in a specific category"""
         return self._handlers_by_category.get(category, [])
 

@@ -59,3 +59,6 @@ dmypy.json
 
 # PyPI configuration file
 .pypirc
+
+# Local dev
+smee.txt

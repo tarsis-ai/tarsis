@@ -4,45 +4,24 @@ File operation tool handlers.
 These tools allow the agent to work with files in the repository.
 """
 
-import os
-from typing import Dict, Any, Optional
-from pathlib import Path
-from .base import BaseToolHandler, ToolDefinition, ToolResponse, ToolCategory
-from ..github import GitHubClient, GitHubConfig
-from ..repository import RepositoryScanner, FileCategory, Language
+from typing import Any
+
+from ..repository import FileCategory, Language, RepositoryScanner
+from .base import BaseToolHandler, ToolCategory, ToolDefinition, ToolResponse
+
+# Module-level scanner cache (per GitHub client instance id)
+_repo_scanners: dict[int, RepositoryScanner] = {}
 
 
-# Global GitHub client instance
-_github_client: Optional[GitHubClient] = None
-
-# Global Repository scanner instance
-_repo_scanner: Optional[RepositoryScanner] = None
-
-
-def _get_github_client() -> GitHubClient:
-    """Get or create the GitHub client instance."""
-    global _github_client
-
-    if _github_client is None:
-        config = GitHubConfig(
-            token=os.getenv("GITHUB_TOKEN", ""),
-            repo_owner=os.getenv("GITHUB_REPO_OWNER", ""),
-            repo_name=os.getenv("GITHUB_REPO_NAME", "")
-        )
-        _github_client = GitHubClient(config)
-
-    return _github_client
-
-
-def _get_repo_scanner() -> RepositoryScanner:
-    """Get or create the repository scanner instance."""
-    global _repo_scanner
-
-    if _repo_scanner is None:
-        github = _get_github_client()
-        _repo_scanner = RepositoryScanner(github)
-
-    return _repo_scanner
+def _get_repo_scanner(handler: BaseToolHandler) -> RepositoryScanner:
+    """Get or create the repository scanner for this handler's GitHub client."""
+    if handler.app_context is None:
+        raise RuntimeError("app_context not set on tool handler; cannot access GitHub client")
+    github = handler.app_context.github_client
+    client_id = id(github)
+    if client_id not in _repo_scanners:
+        _repo_scanners[client_id] = RepositoryScanner(github)
+    return _repo_scanners[client_id]
 
 
 class ReadFileHandler(BaseToolHandler):
@@ -65,23 +44,22 @@ class ReadFileHandler(BaseToolHandler):
                 "properties": {
                     "file_path": {
                         "type": "string",
-                        "description": "Path to the file relative to repository root (e.g., 'src/main.py')"
+                        "description": "Path to the file relative to repository root (e.g., 'src/main.py')",
                     },
                     "branch": {
                         "type": "string",
                         "description": "Branch to read from (defaults to default branch)",
-                        "default": "main"
-                    }
+                        "default": "main",
+                    },
                 },
-                "required": ["file_path"]
+                "required": ["file_path"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Read a file"""
-        github = _get_github_client()
-        await github.connect()
+        github = self.app_context.github_client
 
         try:
             file_path = input_data["file_path"]
@@ -92,8 +70,7 @@ class ReadFileHandler(BaseToolHandler):
 
             if content is None:
                 return self._success_response(
-                    f"File not found: {file_path}",
-                    metadata={"exists": False}
+                    f"File not found: {file_path}", metadata={"exists": False}
                 )
 
             # Format response with file content
@@ -109,8 +86,6 @@ Length: {len(content)} characters
 
         except Exception as e:
             return self._error_response(e)
-        finally:
-            await github.close()
 
 
 class ListFilesHandler(BaseToolHandler):
@@ -137,32 +112,37 @@ class ListFilesHandler(BaseToolHandler):
                     },
                     "extension": {
                         "type": "string",
-                        "description": "Filter by file extension (e.g., '.py', '.js')"
+                        "description": "Filter by file extension (e.g., '.py', '.js')",
                     },
                     "category": {
                         "type": "string",
                         "enum": [
-                            "source_code", "test", "configuration", "documentation",
-                            "build", "data", "asset", "script"
+                            "source_code",
+                            "test",
+                            "configuration",
+                            "documentation",
+                            "build",
+                            "data",
+                            "asset",
+                            "script",
                         ],
-                        "description": "Filter by file category"
+                        "description": "Filter by file category",
                     },
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of files to return (default: 50)",
-                        "default": 50
-                    }
+                        "default": 50,
+                    },
                 },
-                "required": []
+                "required": [],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: List files"""
-        scanner = _get_repo_scanner()
-        github = _get_github_client()
-        await github.connect()
+        scanner = _get_repo_scanner(self)
+        github = self.app_context.github_client
 
         try:
             # Get default branch
@@ -193,8 +173,8 @@ class ListFilesHandler(BaseToolHandler):
 
                 # Extension filter
                 if extension:
-                    if not extension.startswith('.'):
-                        extension = '.' + extension
+                    if not extension.startswith("."):
+                        extension = "." + extension
                     if node.extension != extension.lower():
                         continue
 
@@ -215,8 +195,7 @@ class ListFilesHandler(BaseToolHandler):
             # Format response
             if not filtered_files:
                 return self._success_response(
-                    "No files found matching the criteria.",
-                    metadata={"count": 0}
+                    "No files found matching the criteria.", metadata={"count": 0}
                 )
 
             # Group by directory for better readability
@@ -225,24 +204,16 @@ class ListFilesHandler(BaseToolHandler):
             for node in filtered_files:
                 size_str = f"{node.size} bytes" if node.size else "unknown size"
                 cat_str = node.category.value if node.category else "unknown"
-                result_lines.append(
-                    f"  - {node.path} ({size_str}, {cat_str})"
-                )
+                result_lines.append(f"  - {node.path} ({size_str}, {cat_str})")
 
             result = "\n".join(result_lines)
 
             return self._success_response(
-                result,
-                metadata={
-                    "count": len(filtered_files),
-                    "truncated": len(tree) > limit
-                }
+                result, metadata={"count": len(filtered_files), "truncated": len(tree) > limit}
             )
 
         except Exception as e:
             return self._error_response(e)
-        finally:
-            await github.close()
 
 
 class SearchFilesHandler(BaseToolHandler):
@@ -265,29 +236,28 @@ class SearchFilesHandler(BaseToolHandler):
                 "properties": {
                     "pattern": {
                         "type": "string",
-                        "description": "Glob pattern to search for (e.g., '**/*.py', 'src/**/*.js', '**/test_*')"
+                        "description": "Glob pattern to search for (e.g., '**/*.py', 'src/**/*.js', '**/test_*')",
                     },
                     "case_sensitive": {
                         "type": "boolean",
                         "description": "Whether search should be case-sensitive (default: false)",
-                        "default": False
+                        "default": False,
                     },
                     "limit": {
                         "type": "integer",
                         "description": "Maximum number of results to return (default: 30)",
-                        "default": 30
-                    }
+                        "default": 30,
+                    },
                 },
-                "required": ["pattern"]
+                "required": ["pattern"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Search files"""
-        scanner = _get_repo_scanner()
-        github = _get_github_client()
-        await github.connect()
+        scanner = _get_repo_scanner(self)
+        github = self.app_context.github_client
 
         try:
             pattern = input_data["pattern"]
@@ -299,9 +269,7 @@ class SearchFilesHandler(BaseToolHandler):
 
             # Search files
             matches = await scanner.search_files(
-                pattern=pattern,
-                ref=default_branch,
-                case_sensitive=case_sensitive
+                pattern=pattern, ref=default_branch, case_sensitive=case_sensitive
             )
 
             # Limit results
@@ -310,7 +278,7 @@ class SearchFilesHandler(BaseToolHandler):
             if not matches:
                 return self._success_response(
                     f"No files found matching pattern: {pattern}",
-                    metadata={"count": 0, "pattern": pattern}
+                    metadata={"count": 0, "pattern": pattern},
                 )
 
             # Format response
@@ -318,9 +286,7 @@ class SearchFilesHandler(BaseToolHandler):
 
             for node in matches:
                 lang_str = f", {node.language.value}" if node.language != Language.UNKNOWN else ""
-                result_lines.append(
-                    f"  - {node.path} ({node.category.value}{lang_str})"
-                )
+                result_lines.append(f"  - {node.path} ({node.category.value}{lang_str})")
 
             result = "\n".join(result_lines)
 
@@ -329,14 +295,13 @@ class SearchFilesHandler(BaseToolHandler):
                 metadata={
                     "count": len(matches),
                     "pattern": pattern,
-                    "case_sensitive": case_sensitive
-                }
+                    "case_sensitive": case_sensitive,
+                },
             )
 
         except Exception as e:
             return self._error_response(e)
-        finally:
-            await github.close()
+
 
 class GetRepositoryOverviewHandler(BaseToolHandler):
     """Tool to get a comprehensive repository overview"""
@@ -353,19 +318,14 @@ class GetRepositoryOverviewHandler(BaseToolHandler):
         return ToolDefinition(
             name=self.name,
             description="Get a comprehensive overview of the repository structure. Use this FIRST when working on a new repository to understand its organization, main directories, languages, and key files. This helps plan what files to read.",
-            input_schema={
-                "type": "object",
-                "properties": {},
-                "required": []
-            },
-            category=self.category
+            input_schema={"type": "object", "properties": {}, "required": []},
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Get repository overview"""
-        scanner = _get_repo_scanner()
-        github = _get_github_client()
-        await github.connect()
+        scanner = _get_repo_scanner(self)
+        github = self.app_context.github_client
 
         try:
             # Get default branch
@@ -378,14 +338,8 @@ class GetRepositoryOverviewHandler(BaseToolHandler):
             cache_stats = scanner.get_cache_stats()
 
             return self._success_response(
-                overview,
-                metadata={
-                    "branch": default_branch,
-                    "cache_stats": cache_stats
-                }
+                overview, metadata={"branch": default_branch, "cache_stats": cache_stats}
             )
 
         except Exception as e:
             return self._error_response(e)
-        finally:
-            await github.close()

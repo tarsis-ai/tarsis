@@ -5,13 +5,14 @@ Defines data structures for test results, static analysis, linting, and unified 
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
 from enum import Enum
+
 from .detector import ValidationTier
 
 
 class ValidationStatus(Enum):
     """Status of validation"""
+
     PASSED = "passed"
     FAILED = "failed"
     SKIPPED = "skipped"
@@ -21,25 +22,27 @@ class ValidationStatus(Enum):
 @dataclass
 class TestFailure:
     """Information about a test failure"""
+
     test_name: str
     error_message: str
-    file_path: Optional[str] = None
-    line_number: Optional[int] = None
-    traceback: Optional[str] = None
+    file_path: str | None = None
+    line_number: int | None = None
+    traceback: str | None = None
 
 
 @dataclass
 class TestResult:
     """Result of test execution"""
+
     status: ValidationStatus
     total_tests: int = 0
     passed_tests: int = 0
     failed_tests: int = 0
     skipped_tests: int = 0
     duration: float = 0.0
-    failures: List[TestFailure] = field(default_factory=list)
+    failures: list[TestFailure] = field(default_factory=list)
     output: str = ""
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -50,25 +53,27 @@ class TestResult:
 @dataclass
 class AnalysisIssue:
     """Issue found during static analysis"""
+
     severity: str  # error, warning, info
     message: str
     file_path: str
-    line_number: Optional[int] = None
-    column: Optional[int] = None
-    code: Optional[str] = None  # Error code (e.g., "E501" for flake8)
+    line_number: int | None = None
+    column: int | None = None
+    code: str | None = None  # Error code (e.g., "E501" for flake8)
 
 
 @dataclass
 class AnalysisResult:
     """Result of static analysis (type checking, etc.)"""
+
     status: ValidationStatus
     tool: str  # mypy, tsc, pyright, flow, etc.
-    issues: List[AnalysisIssue] = field(default_factory=list)
+    issues: list[AnalysisIssue] = field(default_factory=list)
     total_issues: int = 0
     errors: int = 0
     warnings: int = 0
     output: str = ""
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -79,25 +84,27 @@ class AnalysisResult:
 @dataclass
 class LintIssue:
     """Issue found during linting"""
+
     severity: str  # error, warning, convention, refactor
     message: str
     file_path: str
-    line_number: Optional[int] = None
-    column: Optional[int] = None
-    rule: Optional[str] = None  # Rule name (e.g., "no-unused-vars")
+    line_number: int | None = None
+    column: int | None = None
+    rule: str | None = None  # Rule name (e.g., "no-unused-vars")
 
 
 @dataclass
 class LintResult:
     """Result of linting"""
+
     status: ValidationStatus
     tool: str  # pylint, flake8, eslint, rubocop, etc.
-    issues: List[LintIssue] = field(default_factory=list)
+    issues: list[LintIssue] = field(default_factory=list)
     total_issues: int = 0
     errors: int = 0
     warnings: int = 0
     output: str = ""
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -109,21 +116,23 @@ class LintResult:
 @dataclass
 class SyntaxError:
     """Syntax error in a file"""
+
     file_path: str
     message: str
-    line_number: Optional[int] = None
-    column: Optional[int] = None
+    line_number: int | None = None
+    column: int | None = None
 
 
 @dataclass
 class SyntaxResult:
     """Result of syntax checking"""
+
     status: ValidationStatus
-    errors: List[SyntaxError] = field(default_factory=list)
+    errors: list[SyntaxError] = field(default_factory=list)
     total_errors: int = 0
     files_checked: int = 0
     output: str = ""
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
     @property
     def passed(self) -> bool:
@@ -140,10 +149,10 @@ class ValidationResult:
     tier_used: ValidationTier  # Which validation tier was actually used
 
     # Individual results (optional, depending on what was run)
-    test_result: Optional[TestResult] = None
-    analysis_result: Optional[AnalysisResult] = None
-    lint_result: Optional[LintResult] = None
-    syntax_result: Optional[SyntaxResult] = None
+    test_result: TestResult | None = None
+    analysis_result: AnalysisResult | None = None
+    lint_result: LintResult | None = None
+    syntax_result: SyntaxResult | None = None
 
     # Summary
     summary: str = ""
@@ -151,10 +160,10 @@ class ValidationResult:
 
     # Metadata
     duration: float = 0.0
-    timestamp: Optional[str] = None
+    timestamp: str | None = None
 
     # User interaction
-    user_decision: Optional[str] = None  # If user was asked for decision
+    user_decision: str | None = None  # If user was asked for decision
 
     @property
     def passed(self) -> bool:

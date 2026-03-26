@@ -6,30 +6,26 @@ execution, and fallback validation tiers.
 """
 
 import time
-from typing import Optional, List, Callable, Awaitable, Any
-from datetime import datetime
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from pathlib import Path
 
+from .dependency_validator import DependencyResult, DependencyValidator
 from .detector import (
-    TestFrameworkDetector,
-    ValidationTierDetector,
     TestDetectionResult,
-    ValidationTier
+    TestFrameworkDetector,
+    ValidationTier,
+    ValidationTierDetector,
 )
-from .no_tests_handler import NoTestsHandler, NoTestsDecision, NoTestsConfig
+from .linter import Linter
+from .no_tests_handler import NoTestsConfig, NoTestsDecision, NoTestsHandler
 from .result_types import (
     ValidationResult,
     ValidationStatus,
-    TestResult,
-    AnalysisResult,
-    LintResult,
-    SyntaxResult
 )
 from .runner import TestRunner
 from .static_analyzer import StaticAnalyzer
-from .linter import Linter
 from .syntax_checker import SyntaxChecker
-from .dependency_validator import DependencyValidator, DependencyResult
 
 
 class ValidationOrchestrator:
@@ -47,8 +43,8 @@ class ValidationOrchestrator:
     def __init__(
         self,
         repo_path: str,
-        no_tests_config: Optional[NoTestsConfig] = None,
-        ask_followup_callback: Optional[Callable[[dict], Awaitable[str]]] = None
+        no_tests_config: NoTestsConfig | None = None,
+        ask_followup_callback: Callable[[dict], Awaitable[str]] | None = None,
     ):
         """
         Initialize orchestrator.
@@ -64,9 +60,7 @@ class ValidationOrchestrator:
         self.ask_followup_callback = ask_followup_callback
 
     async def validate(
-        self,
-        modified_files: Optional[List[str]] = None,
-        check_dependencies: bool = False
+        self, modified_files: list[str] | None = None, check_dependencies: bool = False
     ) -> ValidationResult:
         """
         Run validation on the repository or specific files.
@@ -96,8 +90,10 @@ class ValidationOrchestrator:
             dep_result = await self._check_dependencies(detection_result, modified_files)
             # Add dependency info to details
             if dep_result and not dep_result.passed:
-                result.details += f"\n\n**Dependency Check:**\n"
-                result.details += f"- {dep_result.errors} error(s), {dep_result.warnings} warning(s)\n"
+                result.details += "\n\n**Dependency Check:**\n"
+                result.details += (
+                    f"- {dep_result.errors} error(s), {dep_result.warnings} warning(s)\n"
+                )
                 if dep_result.issues:
                     result.details += "Issues:\n"
                     for issue in dep_result.issues[:5]:
@@ -105,7 +101,7 @@ class ValidationOrchestrator:
 
         # Set metadata
         result.duration = time.time() - start_time
-        result.timestamp = datetime.utcnow().isoformat()
+        result.timestamp = datetime.now(timezone.utc).isoformat()
 
         return result
 
@@ -122,17 +118,14 @@ class ValidationOrchestrator:
 
         # Detect available fallback tiers
         tier_detector = ValidationTierDetector(
-            str(self.repo_path),
-            language=detection_result.language
+            str(self.repo_path), language=detection_result.language
         )
         detection_result.available_tiers = tier_detector.detect_available_tiers()
 
         return detection_result
 
     async def _run_tests(
-        self,
-        detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]] = None
+        self, detection_result: TestDetectionResult, modified_files: list[str] | None = None
     ) -> ValidationResult:
         """
         Run tests using detected framework.
@@ -154,26 +147,29 @@ class ValidationOrchestrator:
             return await self._run_fallback_validation(
                 detection_result,
                 modified_files,
-                user_decision=f"No tests found - using fallback validation (syntax checking)"
+                user_decision="No tests found - using fallback validation (syntax checking)",
             )
 
         # If test execution failed (e.g., pytest not installed), fall back to other validation tiers
         if test_result.status == ValidationStatus.ERROR:
             # Check if this is a "tool not found" error (pytest, jest, etc. not installed)
             error_msg = test_result.error_message or ""
-            is_tool_missing = any(phrase in error_msg.lower() for phrase in [
-                "no such file or directory",
-                "command not found",
-                "not found",
-                "cannot find"
-            ])
+            is_tool_missing = any(
+                phrase in error_msg.lower()
+                for phrase in [
+                    "no such file or directory",
+                    "command not found",
+                    "not found",
+                    "cannot find",
+                ]
+            )
 
             if is_tool_missing:
                 # Test framework detected but tool not installed - fall back to other tiers
                 return await self._run_fallback_validation(
                     detection_result,
                     modified_files,
-                    user_decision=f"Tests detected but {detection_result.framework} not installed - using fallback validation"
+                    user_decision=f"Tests detected but {detection_result.framework} not installed - using fallback validation",
                 )
 
         # Determine overall status
@@ -185,12 +181,14 @@ class ValidationOrchestrator:
             summary = f"All tests passed! {test_result.passed_tests}/{test_result.total_tests} tests passed"
         else:
             status = ValidationStatus.FAILED
-            summary = f"Tests failed: {test_result.failed_tests}/{test_result.total_tests} tests failed"
+            summary = (
+                f"Tests failed: {test_result.failed_tests}/{test_result.total_tests} tests failed"
+            )
 
         details = f"Framework: {detection_result.framework}\n"
         details += f"Command: {detection_result.test_command}\n"
         if test_result.failures:
-            details += f"\nFailures:\n"
+            details += "\nFailures:\n"
             for failure in test_result.failures[:5]:  # Show first 5
                 details += f"- {failure.test_name}: {failure.error_message}\n"
 
@@ -199,13 +197,11 @@ class ValidationOrchestrator:
             tier_used=ValidationTier.TESTS,
             test_result=test_result,
             summary=summary,
-            details=details
+            details=details,
         )
 
     async def _handle_no_tests(
-        self,
-        detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]] = None
+        self, detection_result: TestDetectionResult, modified_files: list[str] | None = None
     ) -> ValidationResult:
         """
         Handle the scenario when no tests are found.
@@ -230,8 +226,7 @@ class ValidationOrchestrator:
 
             # Parse response
             decision = self.no_tests_handler.parse_user_response(
-                user_response,
-                question_data["options"]
+                user_response, question_data["options"]
             )
             user_decision = f"{decision.value} (user chose: {user_response})"
         else:
@@ -245,7 +240,7 @@ class ValidationOrchestrator:
                 status=ValidationStatus.ERROR,
                 tier_used=ValidationTier.SYNTAX,
                 summary="Task aborted: No tests found and user chose to abort",
-                user_decision=user_decision
+                user_decision=user_decision,
             )
 
         elif decision == NoTestsDecision.SKIP_VALIDATION:
@@ -254,7 +249,7 @@ class ValidationOrchestrator:
                 tier_used=ValidationTier.SYNTAX,
                 summary="Validation skipped by user decision",
                 details="User chose to skip validation and proceed directly to PR creation.",
-                user_decision=user_decision
+                user_decision=user_decision,
             )
 
         elif decision == NoTestsDecision.CREATE_TESTS:
@@ -263,15 +258,13 @@ class ValidationOrchestrator:
                 tier_used=ValidationTier.SYNTAX,
                 summary="Test creation requested",
                 details="User requested that tests be created before proceeding. This requires manual implementation.",
-                user_decision=user_decision
+                user_decision=user_decision,
             )
 
         elif decision == NoTestsDecision.PROCEED_WITH_VALIDATION:
             # Proceed with fallback validation
             return await self._run_fallback_validation(
-                detection_result,
-                modified_files,
-                user_decision
+                detection_result, modified_files, user_decision
             )
 
         # Should never reach here
@@ -279,14 +272,14 @@ class ValidationOrchestrator:
             status=ValidationStatus.ERROR,
             tier_used=ValidationTier.SYNTAX,
             summary="Unknown decision state",
-            user_decision=user_decision
+            user_decision=user_decision,
         )
 
     async def _run_fallback_validation(
         self,
         detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]],
-        user_decision: Optional[str]
+        modified_files: list[str] | None,
+        user_decision: str | None,
     ) -> ValidationResult:
         """
         Run fallback validation tiers.
@@ -325,9 +318,7 @@ class ValidationOrchestrator:
         return result
 
     async def _run_static_analysis(
-        self,
-        detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]] = None
+        self, detection_result: TestDetectionResult, modified_files: list[str] | None = None
     ) -> ValidationResult:
         """
         Run static analysis.
@@ -341,10 +332,7 @@ class ValidationOrchestrator:
         """
         # Create static analyzer and run
         analyzer = StaticAnalyzer(str(self.repo_path))
-        analysis_result = await analyzer.run_analysis(
-            detection_result.language,
-            modified_files
-        )
+        analysis_result = await analyzer.run_analysis(detection_result.language, modified_files)
 
         # Determine overall status
         if analysis_result.status == ValidationStatus.ERROR:
@@ -363,22 +351,22 @@ class ValidationOrchestrator:
         details = f"Tool: {analysis_result.tool}\n"
         details += f"Language: {detection_result.language}\n"
         if analysis_result.issues:
-            details += f"\nTop issues:\n"
+            details += "\nTop issues:\n"
             for issue in analysis_result.issues[:5]:
-                details += f"- {issue.file_path}:{issue.line_number} [{issue.severity}] {issue.message}\n"
+                details += (
+                    f"- {issue.file_path}:{issue.line_number} [{issue.severity}] {issue.message}\n"
+                )
 
         return ValidationResult(
             status=status,
             tier_used=ValidationTier.STATIC_ANALYSIS,
             analysis_result=analysis_result,
             summary=summary,
-            details=details
+            details=details,
         )
 
     async def _run_linting(
-        self,
-        detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]] = None
+        self, detection_result: TestDetectionResult, modified_files: list[str] | None = None
     ) -> ValidationResult:
         """
         Run linting.
@@ -392,10 +380,7 @@ class ValidationOrchestrator:
         """
         # Create linter and run
         linter = Linter(str(self.repo_path))
-        lint_result = await linter.run_linting(
-            detection_result.language,
-            modified_files
-        )
+        lint_result = await linter.run_linting(detection_result.language, modified_files)
 
         # Determine overall status
         if lint_result.status == ValidationStatus.ERROR:
@@ -414,22 +399,22 @@ class ValidationOrchestrator:
         details = f"Tool: {lint_result.tool}\n"
         details += f"Language: {detection_result.language}\n"
         if lint_result.issues:
-            details += f"\nTop issues:\n"
+            details += "\nTop issues:\n"
             for issue in lint_result.issues[:5]:
-                details += f"- {issue.file_path}:{issue.line_number} [{issue.severity}] {issue.message}\n"
+                details += (
+                    f"- {issue.file_path}:{issue.line_number} [{issue.severity}] {issue.message}\n"
+                )
 
         return ValidationResult(
             status=status,
             tier_used=ValidationTier.LINTING,
             lint_result=lint_result,
             summary=summary,
-            details=details
+            details=details,
         )
 
     async def _run_syntax_check(
-        self,
-        modified_files: Optional[List[str]] = None,
-        user_decision: Optional[str] = None
+        self, modified_files: list[str] | None = None, user_decision: str | None = None
     ) -> ValidationResult:
         """
         Run syntax checking.
@@ -454,14 +439,16 @@ class ValidationOrchestrator:
             summary = syntax_result.output
         elif syntax_result.passed:
             status = ValidationStatus.PASSED
-            summary = f"Syntax check passed! No syntax errors in {syntax_result.files_checked} file(s)"
+            summary = (
+                f"Syntax check passed! No syntax errors in {syntax_result.files_checked} file(s)"
+            )
         else:
             status = ValidationStatus.FAILED
             summary = f"Syntax check failed: {syntax_result.total_errors} error(s) found in {syntax_result.files_checked} file(s)"
 
         details = f"Files checked: {syntax_result.files_checked}\n"
         if syntax_result.errors:
-            details += f"\nSyntax errors:\n"
+            details += "\nSyntax errors:\n"
             for error in syntax_result.errors[:5]:
                 loc = f"{error.file_path}"
                 if error.line_number:
@@ -474,14 +461,12 @@ class ValidationOrchestrator:
             syntax_result=syntax_result,
             summary=summary,
             details=details,
-            user_decision=user_decision
+            user_decision=user_decision,
         )
 
     async def _check_dependencies(
-        self,
-        detection_result: TestDetectionResult,
-        modified_files: Optional[List[str]] = None
-    ) -> Optional[DependencyResult]:
+        self, detection_result: TestDetectionResult, modified_files: list[str] | None = None
+    ) -> DependencyResult | None:
         """
         Check dependencies and imports (supplementary validation).
 
@@ -495,10 +480,9 @@ class ValidationOrchestrator:
         try:
             validator = DependencyValidator(str(self.repo_path))
             result = await validator.validate_dependencies(
-                detection_result.language,
-                modified_files
+                detection_result.language, modified_files
             )
             return result
-        except Exception as e:
+        except Exception:
             # Don't fail the whole validation if dependency check fails
             return None

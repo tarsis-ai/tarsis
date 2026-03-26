@@ -4,8 +4,9 @@ Task management tool handlers.
 These tools help the agent manage the task lifecycle.
 """
 
-from typing import Dict, Any
-from .base import BaseToolHandler, ToolDefinition, ToolResponse, ToolCategory
+from typing import Any
+
+from .base import BaseToolHandler, ToolCategory, ToolDefinition, ToolResponse
 
 
 class AttemptCompletionHandler(BaseToolHandler):
@@ -40,19 +41,19 @@ If you're unsure or blocked, use ask_followup_question instead.""",
                 "properties": {
                     "result": {
                         "type": "string",
-                        "description": "Summary of what was accomplished and any important notes"
+                        "description": "Summary of what was accomplished and any important notes",
                     },
                     "pr_url": {
                         "type": "string",
-                        "description": "URL of the created pull request (if applicable)"
-                    }
+                        "description": "URL of the created pull request (if applicable)",
+                    },
                 },
-                "required": ["result"]
+                "required": ["result"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Signal task completion"""
         # This tool doesn't actually execute - it's a signal to end the loop
         # The agent loop checks for this tool use and breaks
@@ -97,20 +98,20 @@ The task will pause and wait for user input.""",
                 "properties": {
                     "question": {
                         "type": "string",
-                        "description": "The question to ask the user. Be specific and provide context."
+                        "description": "The question to ask the user. Be specific and provide context.",
                     },
                     "options": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Optional multiple choice options for the user"
-                    }
+                        "description": "Optional multiple choice options for the user",
+                    },
                 },
-                "required": ["question"]
+                "required": ["question"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Ask user a question"""
         question = input_data["question"]
         options = input_data.get("options", [])
@@ -158,25 +159,25 @@ The plan should be clear and detailed.""",
                 "properties": {
                     "plan": {
                         "type": "string",
-                        "description": "The implementation plan in Markdown format with numbered steps"
+                        "description": "The implementation plan in Markdown format with numbered steps",
                     },
                     "files_to_modify": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of files that will be modified"
+                        "description": "List of files that will be modified",
                     },
                     "estimated_complexity": {
                         "type": "string",
                         "enum": ["low", "medium", "high"],
-                        "description": "Estimated complexity of the implementation"
-                    }
+                        "description": "Estimated complexity of the implementation",
+                    },
                 },
-                "required": ["plan"]
+                "required": ["plan"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Create implementation plan"""
         plan = input_data["plan"]
         files = input_data.get("files_to_modify", [])

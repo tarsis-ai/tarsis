@@ -5,75 +5,26 @@ These tools allow the agent to intelligently discover relevant files
 using hybrid search strategies and LLM reasoning.
 """
 
-import os
 import logging
-from typing import Dict, Any, Optional
-from .base import BaseToolHandler, ToolDefinition, ToolResponse, ToolCategory
-from ..repository import (
-    HybridDiscoveryEngine,
-    DiscoveryStrategy,
-    CodeSearcher,
-    SymbolFinder,
-    RepositoryScanner
-)
+import os
+from typing import Any
+
 from ..github import GitHubClient, GitHubConfig
 from ..llm import create_llm_provider
-import subprocess
-import tempfile
-
+from ..repository import (
+    CodeSearcher,
+    DiscoveryStrategy,
+    HybridDiscoveryEngine,
+    RepositoryScanner,
+    SymbolFinder,
+)
+from .base import BaseToolHandler, ToolCategory, ToolDefinition, ToolResponse
+from .search_tools import _get_or_clone_repository
 
 logger = logging.getLogger(__name__)
 
 # Global instances
-_discovery_engine: Optional[HybridDiscoveryEngine] = None
-_repo_clone_path: Optional[str] = None
-
-
-def _get_or_clone_repository() -> str:
-    """
-    Get or clone the repository locally for searching.
-
-    Returns:
-        Path to local repository
-    """
-    global _repo_clone_path
-
-    if _repo_clone_path and os.path.exists(_repo_clone_path):
-        return _repo_clone_path
-
-    # Create temporary directory for repo
-    temp_dir = tempfile.mkdtemp(prefix="tarsis_repo_")
-
-    # Get repo info from environment
-    owner = os.getenv("GITHUB_REPO_OWNER", "")
-    name = os.getenv("GITHUB_REPO_NAME", "")
-    token = os.getenv("GITHUB_TOKEN", "")
-
-    if not owner or not name:
-        raise ValueError("GITHUB_REPO_OWNER and GITHUB_REPO_NAME must be set")
-
-    # Clone repository
-    repo_url = f"https://github.com/{owner}/{name}.git"
-    if token:
-        # Use token for authentication
-        repo_url = f"https://{token}@github.com/{owner}/{name}.git"
-
-    clone_path = os.path.join(temp_dir, name)
-
-    try:
-        # Shallow clone for speed (depth=1)
-        subprocess.run(
-            ["git", "clone", "--depth", "1", repo_url, clone_path],
-            check=True,
-            capture_output=True,
-            timeout=300  # 5 minute timeout
-        )
-        _repo_clone_path = clone_path
-        return clone_path
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(f"Failed to clone repository: {e.stderr.decode()}")
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("Repository clone timed out after 5 minutes")
+_discovery_engine: HybridDiscoveryEngine | None = None
 
 
 def _get_discovery_engine() -> HybridDiscoveryEngine:
@@ -85,7 +36,7 @@ def _get_discovery_engine() -> HybridDiscoveryEngine:
         config = GitHubConfig(
             token=os.getenv("GITHUB_TOKEN", ""),
             repo_owner=os.getenv("GITHUB_REPO_OWNER", ""),
-            repo_name=os.getenv("GITHUB_REPO_NAME", "")
+            repo_name=os.getenv("GITHUB_REPO_NAME", ""),
         )
         github = GitHubClient(config)
 
@@ -106,9 +57,7 @@ def _get_discovery_engine() -> HybridDiscoveryEngine:
 
         try:
             llm_provider = create_llm_provider(
-                provider_type=llm_provider_type,
-                model_id=llm_model,
-                api_key=llm_api_key
+                provider_type=llm_provider_type, model_id=llm_model, api_key=llm_api_key
             )
         except Exception as e:
             logger.warning(f"Could not create LLM provider for discovery: {e}")
@@ -119,7 +68,7 @@ def _get_discovery_engine() -> HybridDiscoveryEngine:
             scanner=scanner,
             searcher=searcher,
             symbol_finder=symbol_finder,
-            llm_provider=llm_provider
+            llm_provider=llm_provider,
         )
 
     return _discovery_engine
@@ -158,12 +107,12 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
                             "Be specific about the functionality, feature, or concept. "
                             "Examples: 'authentication and login logic', 'payment processing with Stripe', "
                             "'user registration and validation', 'API endpoint definitions'"
-                        )
+                        ),
                     },
                     "max_files": {
                         "type": "integer",
                         "description": "Maximum number of files to return (default: 10, max: 20)",
-                        "default": 10
+                        "default": 10,
                     },
                     "strategy": {
                         "type": "string",
@@ -175,7 +124,7 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
                             "- 'symbol': Finds function/class definitions\n"
                             "- 'combined': Uses all strategies (default, recommended)"
                         ),
-                        "default": "combined"
+                        "default": "combined",
                     },
                     "use_llm_ranking": {
                         "type": "boolean",
@@ -183,15 +132,15 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
                             "Whether to use LLM for intelligent ranking (default: true). "
                             "LLM ranking provides better relevance and explanations but is slower."
                         ),
-                        "default": True
-                    }
+                        "default": True,
+                    },
                 },
-                "required": ["query"]
+                "required": ["query"],
             },
-            category=self.category
+            category=self.category,
         )
 
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(self, input_data: dict[str, Any], context: Any) -> ToolResponse:
         """Execute: Discover relevant files"""
         try:
             query = input_data["query"]
@@ -203,9 +152,7 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
             try:
                 strategy = DiscoveryStrategy(strategy_str)
             except ValueError:
-                return self._error_response(
-                    ValueError(f"Invalid strategy: {strategy_str}")
-                )
+                return self._error_response(ValueError(f"Invalid strategy: {strategy_str}"))
 
             # Get discovery engine
             engine = _get_discovery_engine()
@@ -216,34 +163,34 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
                 max_files=max_files,
                 strategy=strategy,
                 use_llm_ranking=use_llm_ranking,
-                include_snippets=True
+                include_snippets=True,
             )
 
             if not results:
                 return self._success_response(
                     f"No relevant files found for query: '{query}'",
-                    metadata={"count": 0, "query": query}
+                    metadata={"count": 0, "query": query},
                 )
 
             # Format results
-            result_lines = [
-                f"Discovered {len(results)} relevant file(s) for '{query}':\n"
-            ]
+            result_lines = [f"Discovered {len(results)} relevant file(s) for '{query}':\n"]
 
             for i, result in enumerate(results, 1):
                 result_lines.append(f"\n{i}. {result.file_path}")
                 result_lines.append(f"   Relevance: {result.relevance_score:.2f}/1.0")
                 result_lines.append(f"   Reason: {result.reasoning}")
-                result_lines.append(f"   Matches: {result.match_count} ({', '.join(result.match_types)})")
+                result_lines.append(
+                    f"   Matches: {result.match_count} ({', '.join(result.match_types)})"
+                )
                 result_lines.append(f"   Language: {result.language.value}")
 
                 if result.snippet:
-                    result_lines.append(f"   Preview:")
-                    for line in result.snippet.split('\n')[:3]:  # First 3 lines
+                    result_lines.append("   Preview:")
+                    for line in result.snippet.split("\n")[:3]:  # First 3 lines
                         result_lines.append(f"      {line}")
 
             # Add usage hint
-            result_lines.append(f"\nTip: Use read_file tool to examine these files in detail.")
+            result_lines.append("\nTip: Use read_file tool to examine these files in detail.")
 
             result_text = "\n".join(result_lines)
 
@@ -258,11 +205,11 @@ class DiscoverRelevantFilesHandler(BaseToolHandler):
                             "path": r.file_path,
                             "score": r.relevance_score,
                             "matches": r.match_count,
-                            "reasoning": r.reasoning
+                            "reasoning": r.reasoning,
                         }
                         for r in results
-                    ]
-                }
+                    ],
+                },
             )
 
         except Exception as e:

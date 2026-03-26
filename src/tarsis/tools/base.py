@@ -5,14 +5,32 @@ This module defines the core abstractions for tools that the agent can use
 following the coordinator pattern.
 """
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
 from enum import Enum
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from ..context import AppContext
+
+
+@runtime_checkable
+class ToolContext(Protocol):
+    """Protocol describing what tools can access from the agent context."""
+
+    @property
+    def branch_name(self) -> str | None: ...
+    @property
+    def pr_url(self) -> str | None: ...
+    validation_performed: bool
+    validation_passed: bool
 
 
 class ToolCategory(Enum):
     """Categories of tools available to the agent"""
+
     GITHUB = "github"  # GitHub API operations
     GIT = "git"  # Git operations
     FILE = "file"  # File system operations
@@ -23,8 +41,9 @@ class ToolCategory(Enum):
 @dataclass
 class ToolResponse:
     """Response from a tool execution"""
-    content: Any  # The actual result content
-    metadata: Optional[Dict[str, Any]] = None  # Additional metadata
+
+    content: str | dict[str, Any]  # The actual result content
+    metadata: dict[str, Any] | None = None  # Additional metadata
 
     def to_string(self) -> str:
         """Convert response to string format"""
@@ -36,9 +55,10 @@ class ToolResponse:
 @dataclass
 class ToolDefinition:
     """Definition of a tool for LLM"""
+
     name: str
     description: str
-    input_schema: Dict[str, Any]  # JSON schema for tool inputs
+    input_schema: dict[str, Any]  # JSON schema for tool inputs
     category: ToolCategory
 
 
@@ -75,13 +95,15 @@ class IToolHandler(ABC):
         pass
 
     @abstractmethod
-    async def execute(self, input_data: Dict[str, Any], context: Any) -> ToolResponse:
+    async def execute(
+        self, input_data: dict[str, Any], context: ToolContext | None = None
+    ) -> ToolResponse:
         """
         Execute the tool with given input.
 
         Args:
             input_data: Tool input parameters
-            context: Execution context (TaskConfig, etc.)
+            context: Execution context (AgentTask, etc.)
 
         Returns:
             ToolResponse with results
@@ -91,7 +113,7 @@ class IToolHandler(ABC):
         """
         pass
 
-    def validate_input(self, input_data: Dict[str, Any]) -> None:
+    def validate_input(self, input_data: dict[str, Any]) -> None:
         """
         Validate tool input before execution.
 
@@ -116,20 +138,18 @@ class BaseToolHandler(IToolHandler):
     - execute()
     """
 
-    def __init__(self):
+    def __init__(self, app_context: AppContext | None = None):
         super().__init__()
+        self.app_context = app_context
 
     def _format_error(self, error: Exception) -> str:
         """Format an error message for returning to the LLM"""
-        return f"Error executing {self.name}: {str(error)}"
+        return f"Error executing {self.name}: {error!s}"
 
-    def _success_response(self, content: Any, metadata: Optional[Dict] = None) -> ToolResponse:
+    def _success_response(self, content: Any, metadata: dict | None = None) -> ToolResponse:
         """Create a successful tool response"""
         return ToolResponse(content=content, metadata=metadata)
 
     def _error_response(self, error: Exception) -> ToolResponse:
         """Create an error tool response"""
-        return ToolResponse(
-            content=self._format_error(error),
-            metadata={"error": True}
-        )
+        return ToolResponse(content=self._format_error(error), metadata={"error": True})

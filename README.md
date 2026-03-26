@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.png" alt="Tarsis" width="200">
+</p>
+
 # Tarsis
 
 **AI-Powered GitHub Issue Implementation Assistant**
@@ -24,13 +28,21 @@ Tarsis is an autonomous AI agent that implements GitHub issues using a custom re
 git clone <your-repo-url>
 cd tarsis
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # Linux/macOS
-# or: venv\Scripts\activate  # Windows
+# Create virtual environment and install (using uv — recommended)
+uv venv
+source .venv/bin/activate  # Linux/macOS
+# or: .venv\Scripts\activate  # Windows
 
-# Install dependencies
-pip install -r requirements.txt
+uv pip install -e ".[all,dev]"
+
+# Or install with only the provider you need
+uv pip install -e ".[anthropic]"   # Anthropic Claude
+uv pip install -e ".[gemini]"      # Google Gemini
+uv pip install -e "."              # Ollama only (no extras needed)
+
+# Alternative: use pip instead of uv
+# python -m venv venv && source venv/bin/activate
+# pip install -e ".[all,dev]"
 
 # Install ripgrep (required for code search)
 sudo dnf install ripgrep  # Fedora/CentOS
@@ -57,13 +69,13 @@ OLLAMA_BASE_URL=http://localhost:11434
 
 # Option 2: Anthropic Claude
 # LLM_PROVIDER=anthropic
-# LLM_MODEL_ID=claude-3-5-sonnet-20241022
+# LLM_MODEL_ID=claude-sonnet-4-6
 # ANTHROPIC_API_KEY=sk-ant-xxx
 
 # Option 3: Google Gemini
-# LLM_PROVIDER=google
+# LLM_PROVIDER=gemini
 # LLM_MODEL_ID=gemini-2.5-flash
-# GOOGLE_API_KEY=xxx
+# GEMINI_API_KEY=xxx
 ```
 
 ### Running Tarsis
@@ -163,6 +175,8 @@ Task Tools      Validation Tools      Local Git Operations
 
 The agent autonomously plans and executes tasks using **25 production tools** across multiple categories.
 
+For detailed architecture documentation, see [docs/architecture.md](docs/architecture.md).
+
 ## Tools
 
 Tarsis provides 25 production tools organized into 6 categories:
@@ -231,11 +245,20 @@ Tarsis provides 25 production tools organized into 6 categories:
 
 ## Tech Stack
 
-- **Python 3.10+** with asyncio
+- **Python 3.11+** with asyncio
 - **FastAPI** - Web framework for webhooks
 - **Anthropic/Ollama/Google** - LLM providers
 - **ripgrep** - Fast code search
 - **GitHub API** - Repository operations
+- **ruff** - Linting and formatting
+- **mypy** - Static type checking
+- **pytest** - Testing framework
+
+## Documentation
+
+- [Architecture](docs/architecture.md) - System design and component details
+- [Quick Start](docs/quickstart.md) - Detailed setup and usage guide
+- [Contributing](docs/contributing.md) - Development setup and contribution guidelines
 
 ## License
 
@@ -246,7 +269,3 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 - Built with the modern agentic architecture pattern
 - Inspired by AI coding assistants like Claude Code, Cursor, Cline, and Aider
 - Uses tool calling for autonomous task execution
-
----
-
-Happy coding! 🚀

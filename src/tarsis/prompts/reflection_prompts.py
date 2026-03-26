@@ -400,6 +400,7 @@ REFLECTION:
 # Helper Functions
 # ==============================================================================
 
+
 def format_validation_summary(validation_result: dict) -> str:
     """Format validation result for reflection prompt"""
     if not validation_result:

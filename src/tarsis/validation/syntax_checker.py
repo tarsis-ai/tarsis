@@ -5,13 +5,12 @@ Provides basic syntax validation as a fallback when no tests or higher-tier
 validation is available.
 """
 
-import subprocess
-import tempfile
-from pathlib import Path
-from typing import List, Optional, Dict
 import re
+import subprocess
+from pathlib import Path
 
-from .result_types import SyntaxResult, SyntaxError as SyntaxErr, ValidationStatus
+from .result_types import SyntaxError as SyntaxErr
+from .result_types import SyntaxResult, ValidationStatus
 
 
 class SyntaxChecker:
@@ -50,7 +49,7 @@ class SyntaxChecker:
         "java": {
             "command": ["javac", "-Xstdout"],
             "file_arg": True,
-        }
+        },
     }
 
     def __init__(self, repo_path: str):
@@ -63,9 +62,7 @@ class SyntaxChecker:
         self.repo_path = Path(repo_path)
 
     async def check_syntax(
-        self,
-        files: Optional[List[str]] = None,
-        language: Optional[str] = None
+        self, files: list[str] | None = None, language: str | None = None
     ) -> SyntaxResult:
         """
         Check syntax of files.
@@ -85,9 +82,7 @@ class SyntaxChecker:
 
             if not files:
                 return SyntaxResult(
-                    status=ValidationStatus.SKIPPED,
-                    files_checked=0,
-                    output="No files to check"
+                    status=ValidationStatus.SKIPPED, files_checked=0, output="No files to check"
                 )
 
             # Check each file
@@ -110,21 +105,19 @@ class SyntaxChecker:
                 errors=errors,
                 total_errors=len(errors),
                 files_checked=files_checked,
-                output=f"Checked {files_checked} files, found {len(errors)} syntax errors"
+                output=f"Checked {files_checked} files, found {len(errors)} syntax errors",
             )
 
         except Exception as e:
             return SyntaxResult(
                 status=ValidationStatus.ERROR,
-                error_message=f"Failed to check syntax: {str(e)}",
-                output=str(e)
+                error_message=f"Failed to check syntax: {e!s}",
+                output=str(e),
             )
 
     async def _check_file_syntax(
-        self,
-        file_path: str,
-        language: Optional[str] = None
-    ) -> List[SyntaxErr]:
+        self, file_path: str, language: str | None = None
+    ) -> list[SyntaxErr]:
         """
         Check syntax of a single file.
 
@@ -138,10 +131,7 @@ class SyntaxChecker:
         full_path = self.repo_path / file_path
 
         if not full_path.exists():
-            return [SyntaxErr(
-                file_path=file_path,
-                message=f"File not found: {file_path}"
-            )]
+            return [SyntaxErr(file_path=file_path, message=f"File not found: {file_path}")]
 
         # Detect language if not provided
         if language is None:
@@ -164,44 +154,28 @@ class SyntaxChecker:
                 command.append(str(full_path))
 
             result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                cwd=str(self.repo_path)
+                command, capture_output=True, text=True, timeout=30, cwd=str(self.repo_path)
             )
 
             # Parse errors from output
             if result.returncode != 0:
                 errors = self._parse_syntax_errors(
-                    file_path,
-                    result.stderr or result.stdout,
-                    language
+                    file_path, result.stderr or result.stdout, language
                 )
                 return errors
 
             return []
 
         except subprocess.TimeoutExpired:
-            return [SyntaxErr(
-                file_path=file_path,
-                message="Syntax check timed out"
-            )]
+            return [SyntaxErr(file_path=file_path, message="Syntax check timed out")]
         except FileNotFoundError:
             # Checker command not found, try alternative
             alt_errors = await self._try_alternative_checker(file_path, language)
             return alt_errors
         except Exception as e:
-            return [SyntaxErr(
-                file_path=file_path,
-                message=f"Error checking syntax: {str(e)}"
-            )]
+            return [SyntaxErr(file_path=file_path, message=f"Error checking syntax: {e!s}")]
 
-    async def _try_alternative_checker(
-        self,
-        file_path: str,
-        language: str
-    ) -> List[SyntaxErr]:
+    async def _try_alternative_checker(self, file_path: str, language: str) -> list[SyntaxErr]:
         """
         Try alternative syntax checking method.
 
@@ -220,32 +194,28 @@ class SyntaxChecker:
         if language == "python":
             # Try to compile with Python
             try:
-                with open(full_path, 'r', encoding='utf-8') as f:
+                with open(full_path, encoding="utf-8") as f:
                     code = f.read()
-                compile(code, file_path, 'exec')
+                compile(code, file_path, "exec")
                 return []
             except SyntaxError as e:
-                return [SyntaxErr(
-                    file_path=file_path,
-                    line_number=e.lineno,
-                    column=e.offset,
-                    message=str(e.msg)
-                )]
+                return [
+                    SyntaxErr(
+                        file_path=file_path,
+                        line_number=e.lineno,
+                        column=e.offset,
+                        message=str(e.msg),
+                    )
+                ]
             except Exception as e:
-                return [SyntaxErr(
-                    file_path=file_path,
-                    message=f"Error: {str(e)}"
-                )]
+                return [SyntaxErr(file_path=file_path, message=f"Error: {e!s}")]
 
         # For other languages, just skip if checker not available
         return []
 
     def _parse_syntax_errors(
-        self,
-        file_path: str,
-        error_output: str,
-        language: str
-    ) -> List[SyntaxErr]:
+        self, file_path: str, error_output: str, language: str
+    ) -> list[SyntaxErr]:
         """
         Parse syntax errors from checker output.
 
@@ -263,70 +233,78 @@ class SyntaxChecker:
         if language == "python":
             # Python error format: File "...", line X, ...
             pattern = r'File "([^"]+)", line (\d+)'
-            for line in error_output.split('\n'):
+            for line in error_output.split("\n"):
                 match = re.search(pattern, line)
                 if match:
                     line_num = int(match.group(2))
                     # Get the error message (usually next line or same line)
-                    msg_match = re.search(r'(SyntaxError|IndentationError|TabError):\s*(.+)', error_output)
+                    msg_match = re.search(
+                        r"(SyntaxError|IndentationError|TabError):\s*(.+)", error_output
+                    )
                     message = msg_match.group(2) if msg_match else line.strip()
 
-                    errors.append(SyntaxErr(
-                        file_path=file_path,
-                        line_number=line_num,
-                        message=message
-                    ))
+                    errors.append(
+                        SyntaxErr(file_path=file_path, line_number=line_num, message=message)
+                    )
 
         elif language in ("javascript", "typescript"):
             # Node error format: file:line:column - error
-            pattern = r':(\d+):(\d+)'
-            for line in error_output.split('\n'):
-                if file_path in line or 'SyntaxError' in line:
+            pattern = r":(\d+):(\d+)"
+            for line in error_output.split("\n"):
+                if file_path in line or "SyntaxError" in line:
                     match = re.search(pattern, line)
                     if match:
-                        errors.append(SyntaxErr(
-                            file_path=file_path,
-                            line_number=int(match.group(1)),
-                            column=int(match.group(2)),
-                            message=line.strip()
-                        ))
+                        errors.append(
+                            SyntaxErr(
+                                file_path=file_path,
+                                line_number=int(match.group(1)),
+                                column=int(match.group(2)),
+                                message=line.strip(),
+                            )
+                        )
 
         elif language == "go":
             # Go error format: file:line:col: message
-            pattern = r'([^:]+):(\d+):(\d+):\s*(.+)'
-            for line in error_output.split('\n'):
+            pattern = r"([^:]+):(\d+):(\d+):\s*(.+)"
+            for line in error_output.split("\n"):
                 match = re.search(pattern, line)
                 if match:
-                    errors.append(SyntaxErr(
-                        file_path=file_path,
-                        line_number=int(match.group(2)),
-                        column=int(match.group(3)),
-                        message=match.group(4)
-                    ))
+                    errors.append(
+                        SyntaxErr(
+                            file_path=file_path,
+                            line_number=int(match.group(2)),
+                            column=int(match.group(3)),
+                            message=match.group(4),
+                        )
+                    )
 
         elif language == "rust":
             # Rust error format: error: message --> file:line:col
-            pattern = r'-->\s*([^:]+):(\d+):(\d+)'
-            for line in error_output.split('\n'):
+            pattern = r"-->\s*([^:]+):(\d+):(\d+)"
+            for line in error_output.split("\n"):
                 match = re.search(pattern, line)
                 if match:
-                    errors.append(SyntaxErr(
-                        file_path=file_path,
-                        line_number=int(match.group(2)),
-                        column=int(match.group(3)),
-                        message="Syntax error"
-                    ))
+                    errors.append(
+                        SyntaxErr(
+                            file_path=file_path,
+                            line_number=int(match.group(2)),
+                            column=int(match.group(3)),
+                            message="Syntax error",
+                        )
+                    )
 
         # If no errors parsed but output exists, create generic error
         if not errors and error_output.strip():
-            errors.append(SyntaxErr(
-                file_path=file_path,
-                message=error_output.strip()[:200]  # Limit message length
-            ))
+            errors.append(
+                SyntaxErr(
+                    file_path=file_path,
+                    message=error_output.strip()[:200],  # Limit message length
+                )
+            )
 
         return errors
 
-    def _detect_language(self, file_path: Path) -> Optional[str]:
+    def _detect_language(self, file_path: Path) -> str | None:
         """
         Detect language from file extension.
 
@@ -350,7 +328,7 @@ class SyntaxChecker:
 
         return ext_to_lang.get(file_path.suffix.lower())
 
-    def _get_all_source_files(self, language: Optional[str] = None) -> List[str]:
+    def _get_all_source_files(self, language: str | None = None) -> list[str]:
         """
         Get all source files in repository.
 
@@ -376,7 +354,7 @@ class SyntaxChecker:
 
         return files[:100]  # Limit to 100 files
 
-    def _get_extensions_for_language(self, language: str) -> List[str]:
+    def _get_extensions_for_language(self, language: str) -> list[str]:
         """Get file extensions for a language"""
         lang_to_exts = {
             "python": [".py"],
@@ -392,9 +370,18 @@ class SyntaxChecker:
     def _should_check_file(self, file_path: Path) -> bool:
         """Check if file should be checked (exclude build dirs, etc.)"""
         exclude_patterns = [
-            ".git", "node_modules", "__pycache__", ".venv", "venv",
-            "dist", "build", ".egg-info", "target", ".pytest_cache",
-            "vendor", ".tox"
+            ".git",
+            "node_modules",
+            "__pycache__",
+            ".venv",
+            "venv",
+            "dist",
+            "build",
+            ".egg-info",
+            "target",
+            ".pytest_cache",
+            "vendor",
+            ".tox",
         ]
 
         path_str = str(file_path)

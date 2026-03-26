@@ -13,26 +13,25 @@ where:
 """
 
 import re
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional, List, Dict, Any
-from dataclasses import dataclass
 
 
 class CommitType(Enum):
     """Standard conventional commit types."""
 
-    FEAT = "feat"        # New feature
-    FIX = "fix"          # Bug fix
-    DOCS = "docs"        # Documentation only changes
-    STYLE = "style"      # Code style/formatting (no logic change)
+    FEAT = "feat"  # New feature
+    FIX = "fix"  # Bug fix
+    DOCS = "docs"  # Documentation only changes
+    STYLE = "style"  # Code style/formatting (no logic change)
     REFACTOR = "refactor"  # Code restructuring (no behavior change)
-    TEST = "test"        # Adding or updating tests
-    CHORE = "chore"      # Maintenance tasks, dependencies
-    PERF = "perf"        # Performance improvements
-    BUILD = "build"      # Build system or external dependencies
-    CI = "ci"            # CI/CD configuration changes
-    REVERT = "revert"    # Reverting previous commits
+    TEST = "test"  # Adding or updating tests
+    CHORE = "chore"  # Maintenance tasks, dependencies
+    PERF = "perf"  # Performance improvements
+    BUILD = "build"  # Build system or external dependencies
+    CI = "ci"  # CI/CD configuration changes
+    REVERT = "revert"  # Reverting previous commits
 
     @property
     def description(self) -> str:
@@ -48,7 +47,7 @@ class CommitType(Enum):
             CommitType.PERF: "A code change that improves performance",
             CommitType.BUILD: "Changes that affect the build system or dependencies",
             CommitType.CI: "Changes to CI/CD configuration files and scripts",
-            CommitType.REVERT: "Reverts a previous commit"
+            CommitType.REVERT: "Reverts a previous commit",
         }
         return descriptions[self]
 
@@ -58,10 +57,10 @@ class ConventionalCommit:
     """Represents a parsed conventional commit message."""
 
     type: CommitType
-    scope: Optional[str]
+    scope: str | None
     description: str
-    body: Optional[str] = None
-    footer: Optional[str] = None
+    body: str | None = None
+    footer: str | None = None
     breaking: bool = False
 
     def format(self) -> str:
@@ -95,23 +94,16 @@ FILE_TYPE_PATTERNS = {
         r"^CHANGELOG",
         r"^LICENSE",
         r"\.rst$",
-        r"\.txt$"
+        r"\.txt$",
     ],
-    CommitType.TEST: [
-        r"^tests?/",
-        r"_test\.py$",
-        r"\.test\.",
-        r"\.spec\.",
-        r"^test_",
-        r"/tests?/"
-    ],
+    CommitType.TEST: [r"^tests?/", r"_test\.py$", r"\.test\.", r"\.spec\.", r"^test_", r"/tests?/"],
     CommitType.CI: [
         r"^\.github/workflows/",
         r"^\.gitlab-ci\.yml$",
         r"^\.circleci/",
         r"^\.travis\.yml$",
         r"^azure-pipelines",
-        r"^Jenkinsfile$"
+        r"^Jenkinsfile$",
     ],
     CommitType.BUILD: [
         r"^setup\.py$",
@@ -125,14 +117,9 @@ FILE_TYPE_PATTERNS = {
         r"^build\.gradle$",
         r"^Makefile$",
         r"^CMakeLists\.txt$",
-        r"^Cargo\.toml$"
+        r"^Cargo\.toml$",
     ],
-    CommitType.CHORE: [
-        r"^\.gitignore$",
-        r"^\.env",
-        r"^\.editorconfig$",
-        r"^\.dockerignore$"
-    ]
+    CommitType.CHORE: [r"^\.gitignore$", r"^\.env", r"^\.editorconfig$", r"^\.dockerignore$"],
 }
 
 # Content-based patterns for commit type detection
@@ -143,33 +130,33 @@ CONTENT_PATTERNS = {
         r"\berror\b",
         r"\bissue\b",
         r"\bproblem\b",
-        r"\bcrash\b"
+        r"\bcrash\b",
     ],
     CommitType.FEAT: [
         r"\badd(s|ed|ing)?\b",
         r"\bnew\b",
         r"\bfeature\b",
         r"\bimplement(s|ed|ing)?\b",
-        r"\bintroduc(e|es|ed|ing)\b"
+        r"\bintroduc(e|es|ed|ing)\b",
     ],
     CommitType.REFACTOR: [
         r"\brefactor(s|ed|ing)?\b",
         r"\brestructur(e|es|ed|ing)\b",
         r"\breorganiz(e|es|ed|ing)\b",
         r"\bsimplif(y|ies|ied|ying)\b",
-        r"\bclean(s|ed|ing)?\s+up\b"
+        r"\bclean(s|ed|ing)?\s+up\b",
     ],
     CommitType.PERF: [
         r"\bperformance\b",
         r"\boptimiz(e|es|ed|ing)\b",
         r"\bfaster\b",
         r"\bspeed\s+up\b",
-        r"\bcach(e|es|ed|ing)\b"
-    ]
+        r"\bcach(e|es|ed|ing)\b",
+    ],
 }
 
 
-def detect_commit_type_from_files(file_paths: List[str]) -> Optional[CommitType]:
+def detect_commit_type_from_files(file_paths: list[str]) -> CommitType | None:
     """
     Detect commit type based on modified file paths.
 
@@ -183,7 +170,7 @@ def detect_commit_type_from_files(file_paths: List[str]) -> Optional[CommitType]
         return None
 
     # Count matches per type
-    type_scores: Dict[CommitType, int] = {t: 0 for t in CommitType}
+    type_scores: dict[CommitType, int] = {t: 0 for t in CommitType}
 
     for file_path in file_paths:
         for commit_type, patterns in FILE_TYPE_PATTERNS.items():
@@ -201,7 +188,7 @@ def detect_commit_type_from_files(file_paths: List[str]) -> Optional[CommitType]
     return None
 
 
-def detect_commit_type_from_content(description: str) -> Optional[CommitType]:
+def detect_commit_type_from_content(description: str) -> CommitType | None:
     """
     Detect commit type based on commit message content.
 
@@ -225,7 +212,7 @@ def detect_commit_type_from_content(description: str) -> Optional[CommitType]:
     return None
 
 
-def detect_scope_from_files(file_paths: List[str]) -> Optional[str]:
+def detect_scope_from_files(file_paths: list[str]) -> str | None:
     """
     Detect appropriate scope based on modified files.
 
@@ -258,10 +245,7 @@ def detect_scope_from_files(file_paths: List[str]) -> Optional[str]:
         parts = Path(file_path).parts
 
         # Find common prefix
-        common_parts = tuple(
-            p1 for p1, p2 in zip(common_parts, parts)
-            if p1 == p2
-        )
+        common_parts = tuple(p1 for p1, p2 in zip(common_parts, parts) if p1 == p2)
 
         if not common_parts:
             break
@@ -273,7 +257,7 @@ def detect_scope_from_files(file_paths: List[str]) -> Optional[str]:
     return None
 
 
-def parse_conventional_commit(message: str) -> Optional[ConventionalCommit]:
+def parse_conventional_commit(message: str) -> ConventionalCommit | None:
     """
     Parse a conventional commit message.
 
@@ -312,7 +296,7 @@ def parse_conventional_commit(message: str) -> Optional[ConventionalCommit]:
         try:
             first_empty = lines.index("", 1)
             body_lines = lines[1:first_empty]
-            remaining = lines[first_empty+1:]
+            remaining = lines[first_empty + 1 :]
 
             if body_lines:
                 body = "\n".join(body_lines).strip()
@@ -339,17 +323,17 @@ def parse_conventional_commit(message: str) -> Optional[ConventionalCommit]:
         description=description,
         body=body,
         footer=footer,
-        breaking=breaking
+        breaking=breaking,
     )
 
 
 def format_conventional_commit(
     commit_type: CommitType,
     description: str,
-    scope: Optional[str] = None,
-    body: Optional[str] = None,
-    footer: Optional[str] = None,
-    breaking: bool = False
+    scope: str | None = None,
+    body: str | None = None,
+    footer: str | None = None,
+    breaking: bool = False,
 ) -> str:
     """
     Format a conventional commit message.
@@ -371,7 +355,7 @@ def format_conventional_commit(
         description=description,
         body=body,
         footer=footer,
-        breaking=breaking
+        breaking=breaking,
     )
     return commit.format()
 

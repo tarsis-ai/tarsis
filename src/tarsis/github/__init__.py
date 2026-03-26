@@ -5,19 +5,19 @@ Provides a clean interface for GitHub operations needed for issue implementation
 """
 
 from .client import (
+    GitHubAPIError,
     GitHubClient,
     GitHubConfig,
+    GitHubNotFoundError,
     IssueDetails,
     PullRequestDetails,
-    GitHubAPIError,
-    GitHubNotFoundError
 )
 
 __all__ = [
+    "GitHubAPIError",
     "GitHubClient",
     "GitHubConfig",
+    "GitHubNotFoundError",
     "IssueDetails",
     "PullRequestDetails",
-    "GitHubAPIError",
-    "GitHubNotFoundError"
 ]

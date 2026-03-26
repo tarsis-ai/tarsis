@@ -22,33 +22,18 @@ Features:
 """
 
 # Detection
+# Dependency validation
+from .dependency_validator import DependencyIssue, DependencyResult, DependencyValidator
 from .detector import (
-    TestFrameworkDetector,
-    ValidationTierDetector,
     TestDetectionResult,
-    ValidationTier
+    TestFrameworkDetector,
+    ValidationTier,
+    ValidationTierDetector,
 )
-
-# Result types
-from .result_types import (
-    ValidationResult,
-    ValidationStatus,
-    TestResult,
-    AnalysisResult,
-    LintResult,
-    SyntaxResult,
-    TestFailure,
-    AnalysisIssue,
-    LintIssue,
-    SyntaxError
-)
+from .linter import Linter
 
 # User interaction
-from .no_tests_handler import (
-    NoTestsHandler,
-    NoTestsDecision,
-    NoTestsConfig
-)
+from .no_tests_handler import NoTestsConfig, NoTestsDecision, NoTestsHandler
 
 # Orchestration
 from .orchestrator import ValidationOrchestrator
@@ -56,18 +41,24 @@ from .orchestrator import ValidationOrchestrator
 # Reporting
 from .reporter import ValidationReporter
 
+# Result types
+from .result_types import (
+    AnalysisIssue,
+    AnalysisResult,
+    LintIssue,
+    LintResult,
+    SyntaxError,
+    SyntaxResult,
+    TestFailure,
+    TestResult,
+    ValidationResult,
+    ValidationStatus,
+)
+
 # Execution
 from .runner import TestRunner
 from .static_analyzer import StaticAnalyzer
-from .linter import Linter
 from .syntax_checker import SyntaxChecker
-
-# Dependency validation
-from .dependency_validator import (
-    DependencyValidator,
-    DependencyResult,
-    DependencyIssue
-)
 
 __all__ = [
     # Detection
